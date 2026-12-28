@@ -47,16 +47,43 @@ a{color:var(--teal2)}
 .empty{text-align:center;color:var(--muted);padding:34px 10px;font-size:15px}
 .toast{position:fixed;bottom:92px;right:16px;left:16px;background:var(--ink);color:#fff;border-radius:12px;padding:12px 14px;font-size:14.5px;z-index:60;display:none;text-align:center}
 h2.sec{font-size:17px;margin:16px 2px 10px}
+#app{display:none}
+#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px 16px}
+#login .box{width:100%;max-width:400px}
+#login .brand{background:linear-gradient(135deg,var(--teal),var(--teal2));color:#fff;border-radius:18px 18px 0 0;padding:22px 18px;text-align:center}
+#login .brand h1{margin:0;font-size:22px}
+#login .brand .sub{font-size:13px;opacity:.92;margin-top:4px}
+#login .form{background:#fff;border:1px solid var(--line);border-top:0;border-radius:0 0 18px 18px;padding:18px}
+#login .btn{width:100%;margin-top:16px;padding:13px}
+#loginerr{display:none;background:#fbe3e1;border:1px solid #e5b4b0;color:var(--bad);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.7;margin-top:14px}
+#loginmsg{display:none;color:var(--muted);font-size:13.5px;text-align:center;margin-top:12px}
 </style>
 </head>
 <body>
+<div id="login">
+  <div class="box">
+    <div class="brand"><h1>The Knowledge Pack</h1><div class="sub">إدارة العملاء والبنود المعتمدة</div></div>
+    <div class="form">
+      <label for="l_email">البريد الإلكتروني</label>
+      <input id="l_email" type="email" autocomplete="username" inputmode="email" dir="ltr" style="text-align:left">
+      <label for="l_pass">كلمة المرور</label>
+      <input id="l_pass" type="password" autocomplete="current-password" dir="ltr" style="text-align:left"
+             onkeydown="if(event.key==='Enter')login()">
+      <button class="btn primary" id="l_btn" onclick="login()">تسجيل الدخول</button>
+      <div id="loginerr"></div>
+      <div id="loginmsg"></div>
+    </div>
+  </div>
+</div>
+<div id="app">
 <header>
   <h1>The Knowledge Pack</h1>
   <div class="sub">إدارة العملاء والبنود المعتمدة — لقطة بيانات <span id="snap"></span></div>
-  <div id="syncbar"><span id="syncstate">…</span><button id="syncbtn" onclick="syncNow(true)">مزامنة الآن</button></div>
+  <div id="syncbar"><span id="syncstate">…</span><span><button id="syncbtn" onclick="syncNow(true)">مزامنة الآن</button> <button id="logoutbtn" onclick="logout()">تسجيل الخروج</button></span></div>
 </header>
 <main id="view"></main>
 <nav id="tabs"></nav>
+</div>
 <div class="sheet" id="sheet"><div class="box" id="sheetbox"></div></div>
 <div class="toast" id="toast"></div>
 
@@ -113,6 +140,7 @@ function renderTabs(){
 }
 function go(t){tab=t;render();}
 function render(){
+  if(gateOn()&&!session()){showLogin();return;}
   document.getElementById("snap").textContent=DATA.snapshotDate;
   renderTabs();renderSyncBar();
   var v=document.getElementById("view");
@@ -319,7 +347,7 @@ function renderSyncBar(){
   if(!syncConfigured()){el.textContent="غير متصل بالمزامنة — وضع محلي";btn.style.display="none";return;}
   btn.style.display="";
   var s=session();
-  if(!s){el.textContent="المزامنة مهيأة — سجّل الدخول من نظرة عامة";return;}
+  if(!s){el.textContent="غير مسجل الدخول";return;}
   var dirty=Object.keys(state.dirtyC).length+Object.keys(state.dirtyI).length+state.dirtyA.length;
   el.textContent=dirty?("فيه "+dirty+" تعديل بانتظار المزامنة"):("متزامن"+(state.lastSync?" — آخر مزامنة "+fmtDate(state.lastSync):""));
 }
@@ -328,27 +356,102 @@ function authHTML(){
   if(s)return '<div class="meta">مسجل الدخول: '+esc(s.email||"")+'</div>'
     +'<div class="row"><button class="btn primary" onclick="syncNow(true)">مزامنة الآن</button>'
     +'<button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>';
-  return '<label>البريد الإلكتروني</label><input id="a_email" type="email" autocomplete="username">'
-    +'<label>كلمة المرور</label><input id="a_pass" type="password" autocomplete="current-password">'
-    +'<div class="row"><button class="btn primary" onclick="login()">تسجيل الدخول والمزامنة</button></div>';
+  return '<div class="meta">غير مسجل الدخول.</div>';
 }
 function api(path,opts){
   opts=opts||{};var s=session();
   var headers={"apikey":CFG.SUPABASE_ANON_KEY,"Content-Type":"application/json"};
-  if(s&&s.access_token)headers["Authorization"]="Bearer "+s.access_token;
+  if(s&&s.access_token&&!opts.noAuth)headers["Authorization"]="Bearer "+s.access_token;
   if(opts.prefer)headers["Prefer"]=opts.prefer;
   return fetch(CFG.SUPABASE_URL.replace(/\/$/,"")+path,{method:opts.method||"GET",headers:headers,body:opts.body?JSON.stringify(opts.body):undefined})
     .then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}
       if(!r.ok)throw new Error((j&&(j.message||j.msg||j.error_description))||("HTTP "+r.status));return j;});});
 }
-function login(){
-  var email=document.getElementById("a_email").value.trim(),pass=document.getElementById("a_pass").value;
-  api("/auth/v1/token?grant_type=password",{method:"POST",body:{email:email,password:pass}})
-    .then(function(j){localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,refresh_token:j.refresh_token,email:email}));
-      toast("تم تسجيل الدخول");render();syncNow(true);})
-    .catch(function(e){toast("فشل تسجيل الدخول: "+e.message);});
+/* ===== بوابة تسجيل الدخول =====
+   ما دام إعداد Supabase موجودًا: لا واجهات ولا بيانات قبل نجاح الدخول،
+   ولا وضع محلي/ضيف يتجاوز البوابة. الجلسة المحفوظة الصالحة تدخل مباشرة،
+   والمنتهية تُجدَّد بـrefresh_token وإن فشل التجديد عادت شاشة الدخول. */
+function gateOn(){return syncConfigured();}
+function tokenValid(tok){
+  if(!tok)return false;
+  try{var p=JSON.parse(atob(tok.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));
+    return !p.exp||(p.exp*1000>Date.now()+30000);}catch(e){return true;}
 }
-function logout(){localStorage.removeItem(LS_SESS);render();}
+function showLogin(){
+  document.getElementById("app").style.display="none";
+  document.getElementById("login").style.display="flex";
+  document.body.style.paddingBottom="0";
+  var v=document.getElementById("view");if(v)v.innerHTML="";
+  var t=document.getElementById("tabs");if(t)t.innerHTML="";
+  closeSheet();
+}
+function enterApp(){
+  document.getElementById("login").style.display="none";
+  document.getElementById("app").style.display="block";
+  document.body.style.paddingBottom="";
+  setLoginBusy(false);loginError("");
+  render();
+}
+function loginError(msg){
+  var el=document.getElementById("loginerr");
+  el.textContent=msg||"";el.style.display=msg?"block":"none";
+}
+function loginMsg(msg){
+  var el=document.getElementById("loginmsg");
+  el.textContent=msg||"";el.style.display=msg?"block":"none";
+}
+function setLoginBusy(b){
+  document.getElementById("l_btn").disabled=b;
+  document.getElementById("l_btn").textContent=b?"جارٍ تسجيل الدخول…":"تسجيل الدخول";
+  document.getElementById("l_email").disabled=b;
+  document.getElementById("l_pass").disabled=b;
+  if(!b)loginMsg("");
+}
+function arabicAuthError(e){
+  var m=String(e&&e.message||e||"");
+  if(/invalid login credentials|invalid_grant/i.test(m))return "البريد الإلكتروني أو كلمة المرور غير صحيحة. تأكد وحاول مرة أخرى.";
+  if(/email not confirmed/i.test(m))return "هذا الحساب غير مؤكد بعد. تواصل مع أحمد لتأكيده.";
+  if(/failed to fetch|networkerror|load failed|typeerror/i.test(m)||(e&&e.name==="TypeError"))
+    return "تعذّر الاتصال بالإنترنت. تأكد من الاتصال وحاول مرة أخرى.";
+  if(/rate limit|too many/i.test(m))return "محاولات كثيرة في وقت قصير. انتظر قليلًا ثم حاول مرة أخرى.";
+  return "فشل تسجيل الدخول. حاول مرة أخرى، وإن استمرت المشكلة تواصل مع أحمد.";
+}
+function login(){
+  var email=document.getElementById("l_email").value.trim(),pass=document.getElementById("l_pass").value;
+  if(!email||!pass){loginError("اكتب البريد الإلكتروني وكلمة المرور أولًا.");return;}
+  loginError("");setLoginBusy(true);
+  api("/auth/v1/token?grant_type=password",{method:"POST",noAuth:true,body:{email:email,password:pass}})
+    .then(function(j){
+      localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,refresh_token:j.refresh_token,email:email}));
+      document.getElementById("l_pass").value="";
+      enterApp();toast("تم تسجيل الدخول");syncNow(true);})
+    .catch(function(e){setLoginBusy(false);loginError(arabicAuthError(e));});
+}
+function logout(){
+  var s=session();
+  localStorage.removeItem(LS_SESS);
+  document.getElementById("l_pass").value="";
+  tab="send";showLogin();loginError("");
+  if(s&&s.access_token&&gateOn()){
+    fetch(CFG.SUPABASE_URL.replace(/\/$/,"")+"/auth/v1/logout",{method:"POST",
+      headers:{"apikey":CFG.SUPABASE_ANON_KEY,"Authorization":"Bearer "+s.access_token}}).catch(function(){});
+  }
+}
+function bootGate(){
+  if(!gateOn()){enterApp();return;}
+  var s=session();
+  if(s&&tokenValid(s.access_token)){enterApp();syncNow(false);return;}
+  showLogin();
+  if(s&&s.refresh_token){
+    setLoginBusy(true);loginMsg("جارٍ التحقق من جلستك المحفوظة…");
+    api("/auth/v1/token?grant_type=refresh_token",{method:"POST",noAuth:true,body:{refresh_token:s.refresh_token}})
+      .then(function(j){
+        localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,refresh_token:j.refresh_token||s.refresh_token,email:s.email||""}));
+        enterApp();syncNow(false);})
+      .catch(function(){localStorage.removeItem(LS_SESS);setLoginBusy(false);
+        loginError("انتهت جلستك المحفوظة. سجّل الدخول من جديد.");});
+  }
+}
 var syncTimer=null;
 function syncSoon(){if(!syncConfigured()||!session())return;clearTimeout(syncTimer);syncTimer=setTimeout(function(){syncNow(false);},1500);}
 function custRow(c){var cs=cState(c);return {lead_id:c.leadId,name:c.name,category:c.category,products:c.products,
@@ -364,7 +467,7 @@ function itemRow(it){var st=iState(it);return {item_key:it.key,item_number:it.it
   state:st.state,sent_at:st.sentAt,updated_at:(state.items[it.key]||{}).updatedAt||nowISO()};}
 function syncNow(manual){
   if(!syncConfigured()){if(manual)toast("المزامنة غير مهيأة بعد");return;}
-  if(!session()){if(manual){tab="overview";render();toast("سجّل الدخول أولًا من نظرة عامة");}return;}
+  if(!session()){if(manual)showLogin();return;}
   var pushes=[];
   Object.keys(state.dirtyC).forEach(function(id){var c=cust(id);if(c)pushes.push(
     api("/rest/v1/customers?on_conflict=lead_id",{method:"POST",prefer:"resolution=merge-duplicates",body:[custRow(c)]})
@@ -403,8 +506,7 @@ function syncNow(manual){
     })
     .catch(function(e){save();renderSyncBar();if(manual)toast("تعذّرت المزامنة (تعديلاتك محفوظة محليًا): "+e.message);});
 }
-render();
-if(syncConfigured()&&session())syncNow(false);
+bootGate();
 </script>
 </body>
 </html>
