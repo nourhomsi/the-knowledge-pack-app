@@ -96,8 +96,8 @@ var LS="tkp_state_v1", LS_SESS="tkp_session_v1";
 var DATA=window.TKP_DATA, CFG=window.TKP_CONFIG||{};
 var state=load();
 function load(){try{var s=JSON.parse(localStorage.getItem(LS));
-  if(s&&s.v===1){s.manualCustomers=s.manualCustomers||{};return s;}}catch(e){}
-  return {v:1,customers:{},items:{},activity:[],lastSync:null,dirtyC:{},dirtyI:{},dirtyA:[],manualCustomers:{}};}
+  if(s&&s.v===1){s.manualCustomers=s.manualCustomers||{};s.manualItems=s.manualItems||{};return s;}}catch(e){}
+  return {v:1,customers:{},items:{},activity:[],lastSync:null,dirtyC:{},dirtyI:{},dirtyA:[],manualCustomers:{},manualItems:{}};}
 function save(){localStorage.setItem(LS,JSON.stringify(state));}
 function allCustomers(){
   var seen={},out=[];
@@ -108,7 +108,15 @@ function allCustomers(){
 }
 function cust(leadId){var list=allCustomers();
   for(var i=0;i<list.length;i++)if(list[i].leadId===leadId)return list[i];return null;}
-function item(key){for(var i=0;i<DATA.items.length;i++)if(DATA.items[i].key===key)return DATA.items[i];return null;}
+function allItems(){
+  var seen={},out=[];
+  DATA.items.forEach(function(it){seen[it.key]=1;out.push(it);});
+  Object.keys(state.manualItems||{}).forEach(function(k){
+    if(!seen[k])out.push(state.manualItems[k]);});
+  return out;
+}
+function item(key){var list=allItems();
+  for(var i=0;i<list.length;i++)if(list[i].key===key)return list[i];return null;}
 function cState(c){var o=state.customers[c.leadId]||{};return {status:o.status||c.status,appNote:o.appNote||"",nextFollowUp:o.nextFollowUp||""};}
 function iState(it){var o=state.items[it.key]||{};return {state:o.state||it.state,sentAt:o.sentAt||null};}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
@@ -138,7 +146,7 @@ var tab="send", sendFilter="all", custQ="", custPri="all", custStatus="all";
 var TABS=[["send","الإرسال"],["decide","القرار"],["customers","العملاء"],["overview","نظرة عامة"]];
 function counts(){
   var c={approved:0,conditional:0,blocked:0,sent:0,rejected:0};
-  DATA.items.forEach(function(it){c[iState(it).state]++;});
+  allItems().forEach(function(it){c[iState(it).state]++;});
   return c;
 }
 function visibleTabs(){return isAdmin()?TABS:TABS.filter(function(t){return t[0]==="send"||t[0]==="customers";});}
@@ -161,7 +169,7 @@ function render(){
   else v.innerHTML=viewOverview();
   window.scrollTo(0,0);
 }
-function itemTitle(it){return (it.itemNumber?("بند "+it.itemNumber+" — "):"")+it.customerName;}
+function itemTitle(it){return (it.itemNumber?("بند "+it.itemNumber+" — "):"بند يدوي — ")+it.customerName;}
 function itemCard(it,actions){
   var st=iState(it).state;
   var ch=it.channel==="whatsapp"?"واتساب":"بريد";
@@ -169,6 +177,7 @@ function itemCard(it,actions){
   h+='<div class="chips"><span class="chip '+esc(it.priority)+'">أولوية '+esc(it.priority)+'</span>';
   h+='<span class="chip">'+ch+(it.destination?": "+esc(it.destination):" — بلا وجهة")+"</span>";
   if(it.governorate)h+='<span class="chip">'+esc(it.governorate)+"</span>";
+  if(!it.itemNumber)h+='<span class="chip warn">بند يدوي</span>';
   if(st==="sent")h+='<span class="chip ok">تم الإرسال '+esc(fmtDate(iState(it).sentAt))+"</span>";
   if(st==="conditional")h+='<span class="chip warn">مشروط</span>';
   if(st==="blocked")h+='<span class="chip bad">محظور</span>';
@@ -185,7 +194,7 @@ function openSend(key){var it=item(key);if(it)openExternal(sendLink(it));}
 function toggleMsg(btn){var m=btn.parentNode.nextElementSibling;var open=m.style.display==="block";m.style.display=open?"none":"block";btn.textContent=open?"عرض الرسالة":"إخفاء الرسالة";}
 
 function viewSend(){
-  var list=DATA.items.filter(function(it){var s=iState(it).state;return s==="approved"||s==="sent";});
+  var list=allItems().filter(function(it){var s=iState(it).state;return s==="approved"||s==="sent";});
   if(sendFilter!=="all")list=list.filter(function(it){return it.channel===sendFilter;});
   var h='<div class="filters"><select onchange="sendFilter=this.value;render()">'
     +'<option value="all"'+(sendFilter==="all"?" selected":"")+'>كل القنوات</option>'
@@ -235,7 +244,7 @@ function undoSent(key){
 }
 
 function viewDecide(){
-  var list=DATA.items.filter(function(it){var s=iState(it).state;return s==="conditional"||s==="blocked"||s==="rejected";});
+  var list=allItems().filter(function(it){var s=iState(it).state;return s==="conditional"||s==="blocked"||s==="rejected";});
   if(!list.length)return '<div class="empty">لا توجد بنود بانتظار قرار.</div>';
   return list.map(function(it){
     var st=iState(it).state,a="";
@@ -311,7 +320,7 @@ function kv(label,val,link){
 }
 function openCustomer(leadId){
   var c=cust(leadId);if(!c)return;var cs=cState(c);
-  var rel=DATA.items.filter(function(it){return it.leadId===leadId
+  var rel=allItems().filter(function(it){return it.leadId===leadId
     &&(isAdmin()||iState(it).state==="approved"||iState(it).state==="sent");});
   var h="<h3 style='margin:0 0 6px'>"+esc(c.name)+"</h3>";
   h+='<div class="chips"><span class="chip '+esc(c.priority)+'">أولوية '+esc(c.priority)+"</span>"+statusChip(cs.status)+"</div>";
@@ -331,6 +340,13 @@ function openCustomer(leadId){
     return '<div class="meta">• '+esc(itemTitle(it))+" — "+esc(iState(it).state)+" ("+(it.channel==="whatsapp"?"واتساب":"بريد")+")</div>";
   }).join("");
   if(isAdmin()){
+    if(cs.status===PENDING||cs.status===REJECTED){
+      h+='<div class="row"><button class="btn primary" disabled>إنشاء رسالة</button></div>'
+        +'<div class="meta">إنشاء رسالة غير متاح حتى يعتمد أحمد هذا العميل'
+        +(cs.status===REJECTED?" (العميل مرفوض حاليًا).":".")+"</div>";
+    }else{
+      h+='<div class="row"><button class="btn primary" onclick="openCreateMessage(\''+leadId+'\')">إنشاء رسالة</button></div>';
+    }
     if(cs.status===PENDING)h+='<div class="row"><button class="btn primary" onclick="approveCustomer(\''+leadId+'\')">اعتماد العميل</button>'
       +'<button class="btn danger" onclick="rejectCustomer(\''+leadId+'\')">رفض العميل</button></div>';
     h+='<label>حالة العميل</label><select id="f_status">'
@@ -500,6 +516,116 @@ function saveManualCustomer(force){
   save();closeSheet();tab="customers";custQ="";render();
   toast(isAdmin()?("اتضاف العميل "+c.name+" — بيتحفظ ويتزامن")
                  :("اتضاف العميل "+c.name+" بانتظار مراجعة أحمد — بيتحفظ ويتزامن"));syncSoon();
+}
+
+/* ===== إنشاء رسالة من ملف العميل (admin فقط) =====
+   البند يولد معتمدًا بتأكيد أحمد الصريح داخل النموذج، ويظهر في واجهة
+   الإرسال كبند يدوي بلا رقم (item_number=null) فلا يتصادم مع ترقيم
+   التشغيل اليومي، ويتزامن إلى items فيظهر عند رمضان. العميل بانتظار
+   المراجعة/المرفوض لا رسائل له قبل اعتماد أحمد. */
+function messageTemplate(c){
+  var about=c.products?("منتجاتكم ("+c.products+")"):(c.category?("نشاطكم في "+c.category):"منتجاتكم");
+  return "أهلًا بفريق "+c.name+"،\n\n"
+    +"مع حضرتك رمضان إبراهيم من The Knowledge Pack. إحنا بنورّد أفلام شرنك POF وPVC "
+    +"(رولات وأكياس، سادة ومطبوعة حسب الطلب، بمقاسات وسماكات مختلفة) لتغليف وحماية المنتجات، "
+    +"وشايفين إنها ممكن تناسب "+about+".\n\n"
+    +"ممكن أعرف حضرتك بتستخدموا حاليًا أي نوع تغليف شرنك؟ وإيه المقاسات والسماكات اللي بتحتاجوها غالبًا؟ "
+    +"وبناءً عليها أبعت لحضرتك التفاصيل المناسبة لاحتياجكم.\n\n"
+    +"شكرًا لوقت حضرتك، وفي انتظار ردكم.\nرمضان إبراهيم – The Knowledge Pack";
+}
+function existingSendableItems(leadId){
+  return allItems().filter(function(it){var s=iState(it).state;
+    return it.leadId===leadId&&(s==="approved"||s==="sent");});
+}
+function openCreateMessage(leadId){
+  if(!isAdmin()){toast("إنشاء الرسائل صلاحية أحمد فقط");return;}
+  var c=cust(leadId);if(!c)return;var cs=cState(c);
+  if(cs.status===PENDING||cs.status===REJECTED){
+    toast("إنشاء رسالة غير متاح حتى يعتمد أحمد هذا العميل");return;}
+  var chans=[];
+  if(c.phone)chans.push(["whatsapp","واتساب"]);
+  if(c.email)chans.push(["email","بريد إلكتروني"]);
+  if(!chans.length){
+    var h0="<h3 style='margin:0 0 8px'>إنشاء رسالة — "+esc(c.name)+"</h3>"
+      +'<div class="cond">لا يوجد هاتف/واتساب ولا بريد مسجل لهذا العميل، فلا توجد وجهة إرسال. '
+      +"أضف بيانات التواصل أولًا ثم أنشئ الرسالة.</div>"
+      +'<div class="row"><button class="btn ghost" onclick="closeSheet()">إغلاق</button></div>';
+    document.getElementById("sheetbox").innerHTML=h0;
+    document.getElementById("sheet").style.display="block";return;
+  }
+  var exist=existingSendableItems(leadId);
+  var h="<h3 style='margin:0 0 4px'>إنشاء رسالة — "+esc(c.name)+"</h3>"
+    +'<div class="meta">راجع القناة والوجهة ونص الرسالة، وباعتمادك هيظهر البند في واجهة الإرسال '
+    +"جاهزًا للإرسال بضغطة، ويتزامن فيظهر عند رمضان أيضًا. الإنشاء نفسه لا يرسل أي رسالة.</div>";
+  if(exist.length)h+='<div class="cond"><b>تنبيه:</b> لهذا العميل بند قائم بالفعل: '
+    +exist.map(function(it){return esc(itemTitle(it))+" ("+(iState(it).state==="sent"?"تم إرساله":"معتمد بانتظار الإرسال")+")";}).join("، ")
+    +". إنشاء بند جديد يحتاج تأكيدك عند الحفظ.</div>";
+  h+='<label>القناة</label><select id="m_channel" onchange="msgChannelChanged(\''+leadId+'\')">'
+    +chans.map(function(ch){return '<option value="'+ch[0]+'">'+ch[1]+"</option>";}).join("")+"</select>"
+    +'<label>الوجهة (من ملف العميل — راجعها)</label><input id="m_dest" value="'
+    +esc(chans[0][0]==="whatsapp"?c.phone:c.email)+'">'
+    +'<label>عنوان البريد (للبريد فقط)</label><input id="m_subject" value="'
+    +esc("أفلام شرنك POF وPVC لتغليف منتجات "+c.name)+'">'
+    +'<label>نص الرسالة</label><textarea id="m_text" rows="10">'+esc(messageTemplate(c))+"</textarea>"
+    +'<div id="m_err" style="display:none;background:#fbe3e1;border:1px solid #e5b4b0;color:var(--bad);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.7;margin-top:14px"></div>'
+    +'<div class="row"><button class="btn primary" onclick="saveManualMessage(\''+leadId+'\',false)">اعتماد وإضافة لواجهة الإرسال</button>'
+    +'<button class="btn ghost" onclick="closeSheet()">إلغاء</button></div>';
+  document.getElementById("sheetbox").innerHTML=h;
+  document.getElementById("sheet").style.display="block";
+}
+function msgChannelChanged(leadId){
+  var c=cust(leadId);if(!c)return;
+  var ch=document.getElementById("m_channel").value;
+  document.getElementById("m_dest").value=ch==="whatsapp"?(c.phone||""):(c.email||"");
+}
+function msgError(msg){var el=document.getElementById("m_err");
+  if(el){el.textContent=msg;el.style.display="block";}}
+var pendingManualMsg=null;
+function saveManualMessage(leadId,force){
+  if(!isAdmin()){toast("إنشاء الرسائل صلاحية أحمد فقط");return;}
+  var c=cust(leadId);if(!c)return;
+  if(cState(c).status===PENDING||cState(c).status===REJECTED){
+    toast("إنشاء رسالة غير متاح حتى يعتمد أحمد هذا العميل");return;}
+  var m=pendingManualMsg;
+  if(!force||!m||m.leadId!==leadId){
+    m={leadId:leadId,channel:fieldVal("m_channel"),destination:fieldVal("m_dest"),
+       subject:fieldVal("m_subject"),message:fieldVal("m_text")};
+    if(!m.message){msgError("اكتب نص الرسالة أولًا — النص إلزامي.");return;}
+    if(m.channel==="whatsapp"&&normPhone(m.destination).length<7){
+      msgError("رقم واتساب الوجهة شكله غير صحيح. تأكد منه.");return;}
+    if(m.channel==="email"&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.destination)){
+      msgError("بريد الوجهة شكله غير صحيح. تأكد منه.");return;}
+    var exist=existingSendableItems(leadId);
+    if(exist.length){
+      pendingManualMsg=m;
+      var h="<h3 style='margin:0 0 8px'>تنبيه: بند قائم لهذا العميل</h3>"
+        +'<div class="kv">لهذا العميل بند بالفعل في واجهة الإرسال:<br>• '
+        +exist.map(function(it){return esc(itemTitle(it))+" — "
+          +(iState(it).state==="sent"?"تم إرساله":"معتمد بانتظار الإرسال");}).join("<br>• ")
+        +"<br><br>تحب تنشئ بندًا يدويًا جديدًا رغم كده؟</div>"
+        +'<div class="row"><button class="btn primary" onclick="saveManualMessage(\''+leadId+'\',true)">إنشاء رغم وجود بند قائم</button>'
+        +'<button class="btn ghost" onclick="openCreateMessage(\''+leadId+'\')">رجوع للتعديل</button></div>';
+      document.getElementById("sheetbox").innerHTML=h;
+      document.getElementById("sheet").style.display="block";
+      return;
+    }
+  }
+  pendingManualMsg=null;
+  var key="manual-"+Date.now().toString(36)+Math.floor(Math.random()*1296).toString(36);
+  var it={key:key,itemNumber:null,leadId:leadId,customerName:c.name,category:c.category||"",
+    governorate:c.governorate||"",priority:c.priority||"C",channel:m.channel,
+    destination:m.channel==="whatsapp"?m.destination.replace(/[^0-9+]/g,""):m.destination,
+    subject:m.channel==="email"?m.subject:"",message:m.message,condition:"",state:"approved",sentAt:null};
+  state.manualItems[key]=it;
+  state.items[key]={state:"approved",sentAt:null,updatedAt:nowISO()};state.dirtyI[key]=1;
+  var cs=cState(c);
+  if(cs.status==="New Lead"||cs.status==="Qualified"){
+    var o=state.customers[leadId]||{};o.status="Contact Approved";o.updatedAt=nowISO();
+    state.customers[leadId]=o;state.dirtyC[leadId]=1;
+  }
+  logAct("إنشاء واعتماد بند يدوي لمراسلة "+c.name+" عبر "+(m.channel==="whatsapp"?"واتساب":"بريد"),null,leadId);
+  save();closeSheet();tab="send";render();
+  toast("اتعتمد البند اليدوي وظهر في واجهة الإرسال — بيتحفظ ويتزامن");syncSoon();
 }
 
 function viewOverview(){
@@ -700,11 +826,16 @@ function syncNow(manual){
   if(!session()){if(manual)showLogin();return;}
   var pushes=[];
   if(isAdmin()){
-    Object.keys(state.dirtyC).forEach(function(id){var c=cust(id);if(c)pushes.push(
+    /* العملاء أولًا ثم البنود: بند يدوي لعميل مضاف يدويًا لم يتزامن بعد
+       يفشل بعلاقة lead_id إن رُفع قبل عميله. */
+    var custPushes=[];
+    Object.keys(state.dirtyC).forEach(function(id){var c=cust(id);if(c)custPushes.push(
       api("/rest/v1/customers?on_conflict=lead_id",{method:"POST",prefer:"resolution=merge-duplicates",body:[custRow(c)]})
       .then(function(){delete state.dirtyC[id];}));});
+    var custDone=Promise.all(custPushes);pushes.push(custDone);
     Object.keys(state.dirtyI).forEach(function(k){var it=item(k);if(it)pushes.push(
-      api("/rest/v1/items?on_conflict=item_key",{method:"POST",prefer:"resolution=merge-duplicates",body:[itemRow(it)]})
+      custDone.then(function(){return api("/rest/v1/items?on_conflict=item_key",
+        {method:"POST",prefer:"resolution=merge-duplicates",body:[itemRow(it)]});})
       .then(function(){delete state.dirtyI[k];}));});
   }else{
     /* العميل: PATCH بالحقول المسموحة فقط (upsert الكامل ترفضه RLS لأنه إدخال).
@@ -764,7 +895,12 @@ function syncNow(manual){
         leadId:r.lead_id,customerName:r.customer_name,category:r.category,governorate:r.governorate,
         priority:r.priority,channel:r.channel,destination:r.destination,subject:r.subject,message:r.message,
         condition:r.condition,state:r.state,sentAt:r.sent_at};});
-      remoteI.forEach(function(r){if(!state.dirtyI[r.item_key])
+      if(remoteI.length){var remoteKeys={};remoteI.forEach(function(r){remoteKeys[r.item_key]=1;});
+        Object.keys(state.manualItems).forEach(function(k){
+          if(!remoteKeys[k]&&!state.dirtyI[k]){delete state.manualItems[k];
+            delete state.items[k];}});}
+      remoteI.forEach(function(r){delete state.manualItems[r.item_key];
+        if(!state.dirtyI[r.item_key])
         state.items[r.item_key]={state:r.state,sentAt:r.sent_at,updatedAt:r.updated_at};});
       state.lastSync=nowISO();save();render();
       if(manual)toast("اكتملت المزامنة");
