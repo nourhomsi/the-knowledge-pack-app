@@ -137,7 +137,8 @@ function shareText(text){
   if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){toast("اتنسخ سجل النشاط، الصقه في واتساب");});}
 }
 function sendLink(it){
-  if(it.channel==="whatsapp")return "https://wa.me/"+String(it.destination).replace(/[^0-9]/g,"")+"?text="+encodeURIComponent(it.message||"");
+  if(it.channel==="whatsapp"){var np=normalizePhone(it.destination,true);
+    return "https://wa.me/"+(np?np.wa:String(it.destination).replace(/[^0-9]/g,""))+"?text="+encodeURIComponent(it.message||"");}
   return "mailto:"+it.destination+"?subject="+encodeURIComponent(it.subject||"")+"&body="+encodeURIComponent(it.message||"");
 }
 
@@ -412,7 +413,65 @@ function confirmRejectCustomer(leadId){
 /* ===== إضافة عميل يدويًا =====
    أحمد: إضافة مباشرة معتمدة. رمضان: نفس النموذج لكن الحالة قسرًا
    «بانتظار مراجعة أحمد» والمصدر «إضافة من رمضان» (وقاعدة البيانات تفرض ذلك). ===== */
-function normPhone(v){var d=String(v||"").replace(/[^0-9]/g,"");return d.length>10?d.slice(-10):d;}
+/* ===== تطبيع أرقام الهاتف/واتساب =====
+   يقبل الصيغ المصرية كلها: +20 و0020 و20 و01 وبلا صفر، بمسافات/شرطات/
+   أقواس، وحتى +20 مع صفر البداية (+20 010…)، ويستخرج الرقم من حقل فيه
+   ملحوظة أو أرقام إضافية. الناتج wa بصيغة wa.me (20xxxxxxxxxx للمصري)،
+   وdisplay بصيغة مقروءة (+20 …). الأرقام الدولية الأخرى بصيغة +<كود>
+   معقولة الطول تمر كما هي. whatsapp=true يشترط موبايلًا مصريًا (10 أرقام
+   بعد الكود تبدأ بـ1)؛ بدونه يُقبل الأرضي المصري أيضًا لحقل الهاتف. */
+function latinDigits(v){return String(v||"")
+  .replace(/[٠-٩]/g,function(c){return "٠١٢٣٤٥٦٧٨٩".indexOf(c);})
+  .replace(/[۰-۹]/g,function(c){return "۰۱۲۳۴۵۶۷۸۹".indexOf(c);});}
+function phoneCandidates(v){
+  return latinDigits(v).match(/\+?\d[\d\s\-()]{5,}\d/g)||[];}
+function normalizeOnePhone(cand,whatsapp){
+  var hasPlus=/^\s*\+/.test(cand),d=cand.replace(/[^0-9]/g,"");
+  if(d.indexOf("00")===0){d=d.slice(2);hasPlus=true;}
+  var sub=null;
+  if(d.indexOf("20")===0&&(d.length===12||d.length===13))sub=d.slice(2);
+  else if(d.indexOf("0")===0&&d.length===11)sub=d.slice(1);
+  else if(d.length===10&&d[0]==="1")sub=d;
+  if(sub!==null){
+    if(sub.length===11&&sub[0]==="0")sub=sub.slice(1);
+    if(/^1[0-9]{9}$/.test(sub))
+      return {wa:"20"+sub,display:"+20 "+sub,key:"20"+sub};
+    return null;
+  }
+  if(d.indexOf("20")===0){
+    if(!whatsapp){var land=d.slice(2);
+      if(land.length===11&&land[0]==="0")land=land.slice(1);
+      if(/^[2-9][0-9]{7,8}$/.test(land))
+        return {wa:"20"+land,display:"+20 "+land,key:"20"+land,landline:true};}
+    return null;
+  }
+  if(!whatsapp&&d.indexOf("0")===0&&(d.length===9||d.length===10)){
+    var l2=d.slice(1);
+    if(/^[2-9][0-9]{7,8}$/.test(l2))
+      return {wa:"20"+l2,display:"+20 "+l2,key:"20"+l2,landline:true};
+    return null;
+  }
+  if((hasPlus||d.length>=11)&&d.length>=8&&d.length<=15&&d[0]!=="0")
+    return {wa:d,display:"+"+d,key:d};
+  return null;
+}
+function normalizePhone(v,whatsapp){
+  var cands=phoneCandidates(v);
+  for(var i=0;i<cands.length;i++){
+    var r=normalizeOnePhone(cands[i],whatsapp);
+    if(r)return r;
+  }
+  return null;
+}
+function phoneKeys(v){
+  var keys=[];
+  phoneCandidates(v).forEach(function(cand){
+    var r=normalizeOnePhone(cand,false);
+    if(r&&keys.indexOf(r.key)<0)keys.push(r.key);
+  });
+  return keys;
+}
+function normPhone(v){var k=phoneKeys(v);return k.length?k[0]:"";}
 function normName(v){return String(v||"").trim().toLowerCase().replace(/\s+/g," ");}
 function cleanUrl(v){
   v=String(v||"").trim();if(!v)return"";
@@ -454,10 +513,11 @@ function addError(msg){var el=document.getElementById("a_err");
   if(el){el.textContent=msg;el.style.display="block";}}
 function fieldVal(id){var el=document.getElementById(id);return el?el.value.trim():"";}
 function findDuplicate(c){
-  var phone=normPhone(c.phone),email=c.email.toLowerCase(),name=normName(c.name),hits=[];
+  var keys=phoneKeys(c.phone),email=c.email.toLowerCase(),name=normName(c.name),hits=[];
   allCustomers().forEach(function(x){
     var why=[];
-    if(phone&&normPhone(x.phone)===phone)why.push("نفس رقم الهاتف");
+    if(keys.length&&phoneKeys(x.phone).some(function(k){return keys.indexOf(k)>=0;}))
+      why.push("نفس رقم الهاتف");
     if(email&&String(x.email||"").toLowerCase()===email)why.push("نفس البريد");
     if(name&&normName(x.name)===name)why.push("نفس الاسم");
     if(why.length)hits.push(x.name+" ("+why.join("، ")+")");
@@ -478,8 +538,9 @@ function saveManualCustomer(force){
     if(!c.name){addError("اكتب اسم الشركة / العميل أولًا — الاسم إلزامي.");return;}
     if(c.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)){
       addError("البريد الإلكتروني شكله غير صحيح. تأكد منه أو سيبه فاضي.");return;}
-    if(c.phone&&normPhone(c.phone).length<7){
-      addError("رقم الهاتف قصير جدًا. تأكد منه أو سيبه فاضي.");return;}
+    if(c.phone){var npAdd=normalizePhone(c.phone,false);
+      if(!npAdd){addError("رقم الهاتف شكله غير صحيح. اكتبه بصيغة مثل +20 1012345678 أو 01012345678، أو سيبه فاضي.");return;}
+      c.phone=npAdd.display;}
     var badUrl=[["فيسبوك",c.facebook],["إنستجرام",c.instagram],["الموقع",c.website]]
       .filter(function(u){return u[1]&&!validUrl(u[1]);});
     if(badUrl.length){addError("رابط "+badUrl[0][0]+" شكله غير صحيح. تأكد منه أو سيبه فاضي.");return;}
@@ -563,7 +624,7 @@ function openCreateMessage(leadId){
   h+='<label>القناة</label><select id="m_channel" onchange="msgChannelChanged(\''+leadId+'\')">'
     +chans.map(function(ch){return '<option value="'+ch[0]+'">'+ch[1]+"</option>";}).join("")+"</select>"
     +'<label>الوجهة (من ملف العميل — راجعها)</label><input id="m_dest" value="'
-    +esc(chans[0][0]==="whatsapp"?c.phone:c.email)+'">'
+    +esc(destFor(c,chans[0][0]))+'">'
     +'<label>عنوان البريد (للبريد فقط)</label><input id="m_subject" value="'
     +esc("أفلام شرنك POF وPVC لتغليف منتجات "+c.name)+'">'
     +'<label>نص الرسالة</label><textarea id="m_text" rows="10">'+esc(messageTemplate(c))+"</textarea>"
@@ -573,10 +634,15 @@ function openCreateMessage(leadId){
   document.getElementById("sheetbox").innerHTML=h;
   document.getElementById("sheet").style.display="block";
 }
+function destFor(c,channel){
+  if(channel!=="whatsapp")return c.email||"";
+  var np=normalizePhone(c.phone,true);
+  return np?np.display:(c.phone||"");
+}
 function msgChannelChanged(leadId){
   var c=cust(leadId);if(!c)return;
   var ch=document.getElementById("m_channel").value;
-  document.getElementById("m_dest").value=ch==="whatsapp"?(c.phone||""):(c.email||"");
+  document.getElementById("m_dest").value=destFor(c,ch);
 }
 function msgError(msg){var el=document.getElementById("m_err");
   if(el){el.textContent=msg;el.style.display="block";}}
@@ -591,8 +657,9 @@ function saveManualMessage(leadId,force){
     m={leadId:leadId,channel:fieldVal("m_channel"),destination:fieldVal("m_dest"),
        subject:fieldVal("m_subject"),message:fieldVal("m_text")};
     if(!m.message){msgError("اكتب نص الرسالة أولًا — النص إلزامي.");return;}
-    if(m.channel==="whatsapp"&&normPhone(m.destination).length<7){
-      msgError("رقم واتساب الوجهة شكله غير صحيح. تأكد منه.");return;}
+    if(m.channel==="whatsapp"){var npMsg=normalizePhone(m.destination,true);
+      if(!npMsg){msgError("رقم واتساب الوجهة شكله غير صحيح. اكتبه بصيغة مثل +20 1012345678 أو 01012345678.");return;}
+      m.destination=npMsg.wa;}
     if(m.channel==="email"&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.destination)){
       msgError("بريد الوجهة شكله غير صحيح. تأكد منه.");return;}
     var exist=existingSendableItems(leadId);
@@ -614,7 +681,7 @@ function saveManualMessage(leadId,force){
   var key="manual-"+Date.now().toString(36)+Math.floor(Math.random()*1296).toString(36);
   var it={key:key,itemNumber:null,leadId:leadId,customerName:c.name,category:c.category||"",
     governorate:c.governorate||"",priority:c.priority||"C",channel:m.channel,
-    destination:m.channel==="whatsapp"?m.destination.replace(/[^0-9+]/g,""):m.destination,
+    destination:m.destination,
     subject:m.channel==="email"?m.subject:"",message:m.message,condition:"",state:"approved",sentAt:null};
   state.manualItems[key]=it;
   state.items[key]={state:"approved",sentAt:null,updatedAt:nowISO()};state.dirtyI[key]=1;
