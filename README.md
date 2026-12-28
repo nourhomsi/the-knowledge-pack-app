@@ -55,3 +55,5 @@ bash scripts/build-apk.sh   # الناتج: build/The-Knowledge-Pack.apk
 ## English summary
 
 Standalone Android app (signed APK, WebView UI in Arabic RTL) for The Knowledge Pack: approved send items with one-tap WhatsApp/email, conditional/blocked items for decision, 59 customers with search/filters/profiles, overview and shareable activity log. Works fully offline with embedded data; optional live sync via Supabase (Postgres + Auth + RLS) using only the anon/publishable key in the app — never the service_role key. **Keep this GitHub repository private**: the embedded data and seed contain real customer contacts. Build with `scripts/build-apk.sh` (JDK 17 + Android SDK 34, no Gradle). Updates must be signed with the same keystore kept locally in `keystore/` (gitignored).
+
+- الأدوار (منذ 1.5): أحمد admin بصلاحيات كاملة، والعميل (رمضان) client — إرسال + عرض العملاء دون تعديل، مقيدًا في الواجهة وفي RLS/triggers بقاعدة البيانات (`supabase/migrations/0002_roles.sql`).

@@ -132,15 +132,17 @@ function counts(){
   DATA.items.forEach(function(it){c[iState(it).state]++;});
   return c;
 }
+function visibleTabs(){return isAdmin()?TABS:TABS.filter(function(t){return t[0]==="send"||t[0]==="customers";});}
 function renderTabs(){
   var c=counts(),n={send:c.approved,decide:c.conditional+c.blocked,customers:DATA.customers.length,overview:""};
-  document.getElementById("tabs").innerHTML=TABS.map(function(t){
+  document.getElementById("tabs").innerHTML=visibleTabs().map(function(t){
     return '<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'<span class="n">'+(n[t[0]]===""?"&nbsp;":n[t[0]])+"</span></button>";
   }).join("");
 }
 function go(t){tab=t;render();}
 function render(){
   if(gateOn()&&!session()){showLogin();return;}
+  if(!isAdmin()&&(tab==="decide"||tab==="overview"))tab="send";
   document.getElementById("snap").textContent=DATA.snapshotDate;
   renderTabs();renderSyncBar();
   var v=document.getElementById("view");
@@ -217,6 +219,9 @@ function confirmMarkSent(key){
 }
 function undoSent(key){
   var it=item(key);state.items[key]={state:"approved",sentAt:null,updatedAt:nowISO()};state.dirtyI[key]=1;
+  var c=it&&cust(it.leadId);
+  if(c&&cState(c).status==="Contacted"){var o=state.customers[c.leadId]||{};o.status="Contact Approved";
+    o.updatedAt=nowISO();state.customers[c.leadId]=o;state.dirtyC[c.leadId]=1;}
   logAct("تراجع عن تسجيل إرسال "+itemTitle(it),it.itemNumber,it.leadId);save();render();syncSoon();
 }
 
@@ -236,6 +241,7 @@ function viewDecide(){
   }).join("");
 }
 function decide(key,approve){
+  if(!isAdmin()){toast("اعتماد/رفض البنود صلاحية أحمد فقط");return;}
   var it=item(key);if(!it)return;
   var st=approve===null?it.state:(approve?"approved":"rejected");
   state.items[key]={state:st,sentAt:null,updatedAt:nowISO()};state.dirtyI[key]=1;
@@ -279,7 +285,8 @@ function kv(label,val,link){
 }
 function openCustomer(leadId){
   var c=cust(leadId);if(!c)return;var cs=cState(c);
-  var rel=DATA.items.filter(function(it){return it.leadId===leadId;});
+  var rel=DATA.items.filter(function(it){return it.leadId===leadId
+    &&(isAdmin()||iState(it).state==="approved"||iState(it).state==="sent");});
   var h="<h3 style='margin:0 0 6px'>"+esc(c.name)+"</h3>";
   h+='<div class="chips"><span class="chip '+esc(c.priority)+'">أولوية '+esc(c.priority)+'</span><span class="chip">'+esc(cs.status)+"</span></div>";
   h+='<div class="kv">'
@@ -294,18 +301,25 @@ function openCustomer(leadId){
   if(rel.length)h+='<h2 class="sec">بنود هذا العميل</h2>'+rel.map(function(it){
     return '<div class="meta">• '+esc(itemTitle(it))+" — "+esc(iState(it).state)+" ("+(it.channel==="whatsapp"?"واتساب":"بريد")+")</div>";
   }).join("");
-  h+='<label>حالة العميل</label><select id="f_status">'
-    +STATUSES.map(function(s){return "<option"+(cs.status===s?" selected":"")+">"+s+"</option>";}).join("")+"</select>";
-  h+='<label>ملاحظة التطبيق</label><textarea id="f_note" rows="3" placeholder="اكتب ملاحظة…">'+esc(cs.appNote)+"</textarea>";
-  h+='<label>موعد المتابعة القادم</label><input type="date" id="f_follow" value="'+esc(cs.nextFollowUp)+'">';
-  h+='<div class="row"><button class="btn primary" onclick="saveCustomer(\''+leadId+'\')">حفظ</button>'
-    +'<button class="btn ghost" onclick="closeSheet()">إغلاق</button></div>';
+  if(isAdmin()){
+    h+='<label>حالة العميل</label><select id="f_status">'
+      +STATUSES.map(function(s){return "<option"+(cs.status===s?" selected":"")+">"+s+"</option>";}).join("")+"</select>";
+    h+='<label>ملاحظة التطبيق</label><textarea id="f_note" rows="3" placeholder="اكتب ملاحظة…">'+esc(cs.appNote)+"</textarea>";
+    h+='<label>موعد المتابعة القادم</label><input type="date" id="f_follow" value="'+esc(cs.nextFollowUp)+'">';
+    h+='<div class="row"><button class="btn primary" onclick="saveCustomer(\''+leadId+'\')">حفظ</button>'
+      +'<button class="btn ghost" onclick="closeSheet()">إغلاق</button></div>';
+  }else{
+    h+='<div class="kv" style="margin-top:10px">'
+      +kv("ملاحظة التطبيق",cs.appNote)+kv("موعد المتابعة القادم",cs.nextFollowUp)+"</div>";
+    h+='<div class="row"><button class="btn ghost" onclick="closeSheet()">إغلاق</button></div>';
+  }
   document.getElementById("sheetbox").innerHTML=h;
   document.getElementById("sheet").style.display="block";
 }
 function closeSheet(){document.getElementById("sheet").style.display="none";}
 document.getElementById("sheet").addEventListener("click",function(e){if(e.target===this)closeSheet();});
 function saveCustomer(leadId){
+  if(!isAdmin()){toast("تعديل بيانات العملاء صلاحية أحمد فقط");return;}
   var c=cust(leadId),old=cState(c);
   var o=state.customers[leadId]||{};
   o.status=document.getElementById("f_status").value;
@@ -356,6 +370,23 @@ function exportActivity(){
    لا يُحذف أي تعديل محلي: إن فشل الرفع يبقى معلّمًا dirty ويُعاد لاحقًا. */
 function syncConfigured(){return !!(CFG.SUPABASE_URL&&CFG.SUPABASE_ANON_KEY);}
 function session(){try{return JSON.parse(localStorage.getItem(LS_SESS));}catch(e){return null;}}
+/* ===== الأدوار: admin (أحمد) صلاحيات كاملة، client (رمضان) إرسال + عرض عملاء فقط.
+   الدور من app_metadata في حساب Supabase؛ بلا دور معروف = client احتياطًا.
+   التقييد الحقيقي في RLS/triggers بقاعدة البيانات، والواجهة تعكس نفس الحدود. ===== */
+function role(){var s=session();return (s&&s.role==="admin")?"admin":"client";}
+function isAdmin(){return role()==="admin";}
+function storeSession(j,email){
+  var r=(j.user&&j.user.app_metadata&&j.user.app_metadata.role)||(session()||{}).role||"client";
+  localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,
+    refresh_token:j.refresh_token||(session()||{}).refresh_token,email:email||(session()||{}).email||"",role:r}));
+}
+function fetchRole(){
+  if(!gateOn()||!session())return;
+  api("/auth/v1/user",{method:"GET"}).then(function(u){
+    var r=(u&&u.app_metadata&&u.app_metadata.role)||"client",s=session();
+    if(s&&s.role!==r){s.role=r;localStorage.setItem(LS_SESS,JSON.stringify(s));render();}
+  }).catch(function(){});
+}
 function renderSyncBar(){
   var el=document.getElementById("syncstate"),btn=document.getElementById("syncbtn");
   if(!syncConfigured()){el.textContent="غير متصل بالمزامنة — وضع محلي";btn.style.display="none";return;}
@@ -367,7 +398,7 @@ function renderSyncBar(){
 }
 function authHTML(){
   var s=session();
-  if(s)return '<div class="meta">مسجل الدخول: '+esc(s.email||"")+'</div>'
+  if(s)return '<div class="meta">مسجل الدخول: '+esc(s.email||"")+' — '+(isAdmin()?"صلاحيات كاملة (admin)":"صلاحيات محدودة: إرسال + عرض العملاء")+'</div>'
     +'<div class="row"><button class="btn primary" onclick="syncNow(true)">مزامنة الآن</button>'
     +'<button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>';
   return '<div class="meta">غير مسجل الدخول.</div>';
@@ -394,10 +425,7 @@ function refreshSession(){
   var s=session();
   if(!s||!s.refresh_token)return Promise.reject(new Error("no refresh token"));
   return api("/auth/v1/token?grant_type=refresh_token",{method:"POST",noAuth:true,body:{refresh_token:s.refresh_token}})
-    .then(function(j){
-      localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,
-        refresh_token:j.refresh_token||s.refresh_token,email:s.email||""}));
-      return j;});
+    .then(function(j){storeSession(j,s.email);return j;});
 }
 /* ===== بوابة تسجيل الدخول =====
    ما دام إعداد Supabase موجودًا: لا واجهات ولا بيانات قبل نجاح الدخول،
@@ -454,7 +482,7 @@ function login(){
   loginError("");setLoginBusy(true);
   api("/auth/v1/token?grant_type=password",{method:"POST",noAuth:true,body:{email:email,password:pass}})
     .then(function(j){
-      localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,refresh_token:j.refresh_token,email:email}));
+      storeSession(j,email);
       document.getElementById("l_pass").value="";
       enterApp();toast("تم تسجيل الدخول");syncNow(true);})
     .catch(function(e){setLoginBusy(false);loginError(arabicAuthError(e));});
@@ -472,12 +500,12 @@ function logout(){
 function bootGate(){
   if(!gateOn()){enterApp();return;}
   var s=session();
-  if(s&&tokenValid(s.access_token)){enterApp();syncNow(false);return;}
+  if(s&&tokenValid(s.access_token)){enterApp();fetchRole();syncNow(false);return;}
   showLogin();
   if(s&&s.refresh_token){
     setLoginBusy(true);loginMsg("جارٍ التحقق من جلستك المحفوظة…");
     refreshSession()
-      .then(function(){enterApp();syncNow(false);})
+      .then(function(){enterApp();fetchRole();syncNow(false);})
       .catch(function(){localStorage.removeItem(LS_SESS);setLoginBusy(false);
         loginError("انتهت جلستك المحفوظة. سجّل الدخول من جديد.");});
   }
@@ -499,12 +527,34 @@ function syncNow(manual){
   if(!syncConfigured()){if(manual)toast("المزامنة غير مهيأة بعد");return;}
   if(!session()){if(manual)showLogin();return;}
   var pushes=[];
-  Object.keys(state.dirtyC).forEach(function(id){var c=cust(id);if(c)pushes.push(
-    api("/rest/v1/customers?on_conflict=lead_id",{method:"POST",prefer:"resolution=merge-duplicates",body:[custRow(c)]})
-    .then(function(){delete state.dirtyC[id];}));});
-  Object.keys(state.dirtyI).forEach(function(k){var it=item(k);if(it)pushes.push(
-    api("/rest/v1/items?on_conflict=item_key",{method:"POST",prefer:"resolution=merge-duplicates",body:[itemRow(it)]})
-    .then(function(){delete state.dirtyI[k];}));});
+  if(isAdmin()){
+    Object.keys(state.dirtyC).forEach(function(id){var c=cust(id);if(c)pushes.push(
+      api("/rest/v1/customers?on_conflict=lead_id",{method:"POST",prefer:"resolution=merge-duplicates",body:[custRow(c)]})
+      .then(function(){delete state.dirtyC[id];}));});
+    Object.keys(state.dirtyI).forEach(function(k){var it=item(k);if(it)pushes.push(
+      api("/rest/v1/items?on_conflict=item_key",{method:"POST",prefer:"resolution=merge-duplicates",body:[itemRow(it)]})
+      .then(function(){delete state.dirtyI[k];}));});
+  }else{
+    /* العميل: PATCH بالحقول المسموحة فقط (upsert الكامل ترفضه RLS لأنه إدخال).
+       أي تعديل محلي خارج صلاحياته (قرار قديم مثلًا) يُلغى ويعود لحالة الخادم عند التنزيل. */
+    Object.keys(state.dirtyC).forEach(function(id){var c=cust(id);if(!c){delete state.dirtyC[id];return;}
+      var st=cState(c).status;
+      if(st!=="Contacted"&&st!=="Contact Approved"){delete state.dirtyC[id];
+        if(state.customers[id])delete state.customers[id].status;return;}
+      pushes.push(api("/rest/v1/customers?lead_id=eq."+encodeURIComponent(id),
+        {method:"PATCH",prefer:"return=representation",
+         body:{status:st,updated_at:(state.customers[id]||{}).updatedAt||nowISO()}})
+        .then(function(r){if(r&&r.length)delete state.dirtyC[id];
+          else throw new Error("customer row not updated");}));});
+    Object.keys(state.dirtyI).forEach(function(k){var it=item(k);if(!it){delete state.dirtyI[k];return;}
+      var st=iState(it);
+      if(st.state!=="approved"&&st.state!=="sent"){delete state.dirtyI[k];delete state.items[k];return;}
+      pushes.push(api("/rest/v1/items?item_key=eq."+encodeURIComponent(k),
+        {method:"PATCH",prefer:"return=representation",
+         body:{state:st.state,sent_at:st.sentAt,updated_at:(state.items[k]||{}).updatedAt||nowISO()}})
+        .then(function(r){if(r&&r.length)delete state.dirtyI[k];
+          else throw new Error("item row not updated");}));});
+  }
   if(state.dirtyA.length){
     var rows=state.activity.filter(function(a){return state.dirtyA.indexOf(a.id)>=0;})
       .map(function(a){return {client_id:a.id,text:a.text,item_number:a.itemNumber,lead_id:a.leadId||null,created_at:a.createdAt};});
