@@ -1,1 +1,57 @@
-# the-knowledge-pack-app
+# The Knowledge Pack — تطبيق إدارة أندرويد مستقل
+
+تطبيق أندرويد (APK) لإدارة عملاء وبنود The Knowledge Pack: بنود معتمدة بإرسال واتساب/بريد بضغطة، بنود مشروطة/محظورة للقرار، عملاء ببحث وفلاتر وملف كامل، ونظرة عامة مع سجل نشاط قابل للمشاركة. الواجهة عربية RTL وتعمل دون إنترنت بالبيانات المضمّنة، مع مزامنة حية اختيارية عبر Supabase.
+
+> ⚠️ **المستودع يجب أن يكون خاصًا (Private) على GitHub**: ملفا `data.json`/`data.js` و`supabase/seed.sql` يحتويان بيانات عملاء حقيقية (أسماء ووسائل تواصل). لا تجعله عامًا أبدًا.
+
+## البنية
+
+```
+app/                  كود أندرويد (WebView) + الواجهة والبيانات المضمّنة في assets/www
+  assets/www/config.js   إعدادات Supabase (URL + anon key فقط) — فارغة افتراضيًا
+  assets/www/data.json   لقطة البيانات الحقيقية (مصدر الـseed أيضًا)
+supabase/
+  migrations/0001_schema.sql   الجداول + Row Level Security
+  seed.sql                     البيانات الحالية، آمن لإعادة التشغيل
+scripts/
+  build-apk.sh            بناء APK موقع دون Gradle
+  generate_seed.py        توليد seed.sql من data.json
+  sync_to_supabase.py     مزامنة يومية من ملفات الشركة إلى Supabase
+docs/
+  supabase-setup.md       إنشاء مشروع Supabase والحسابات وربط التطبيق
+  github-setup.md         دفع المستودع إلى GitHub
+keystore/                 مفتاح توقيع الإصدار (محلي فقط، مستبعد من Git)
+```
+
+## وضعا التشغيل
+
+1. **دون مزامنة (الحالي)**: `config.js` فارغ → يعمل التطبيق بالبيانات المضمّنة (لقطة 2026-12-28: 59 عميلًا، 19 بندًا معتمدًا، 16 مشروطًا، 3 محظورة)، وكل التعديلات تُحفظ على جهاز العميل، ويشارك سجل النشاط مع أحمد عبر زر «تصدير / مشاركة سجل النشاط».
+2. **مع مزامنة Supabase**: بعد ملء `config.js` برابط المشروع ومفتاح anon/publishable وإعادة بناء الـAPK، يسجل العميل الدخول ببريده وكلمة مروره، فتُرفع تعديلاته وتُنزَّل البنود والعملاء الجدد، مع كاش محلي وعمل دون إنترنت ثم مزامنة لاحقة.
+
+قاعدة التعارض: التعديلات المحلية غير المُزامَنة تُرفع أولًا (الأحدث محليًا يكسب لحقول الحالة والقرار)، ثم تُنزَّل بيانات الخادم. لا يُحذف أي تعديل محلي؛ إن فشل الرفع يبقى معلّمًا ويُعاد لاحقًا. سكربت المزامنة اليومية والـseed لا يكتبان فوق حالة العميل/البند على الخادم.
+
+## الأمان
+
+- داخل التطبيق والمستودع: مفتاح **anon/publishable فقط**. مفتاح `service_role` ممنوع نهائيًا داخل التطبيق أو المستودع؛ يُستخدم فقط من بيئة جهاز أحمد في `sync_to_supabase.py`.
+- RLS مفعّلة على كل الجداول: لا قراءة ولا كتابة إلا لمستخدم مسجل الدخول (حساب أحمد وحساب العميل).
+- مفتاح توقيع الـAPK وكلمات مروره في `keystore/` محليًا ومستبعدة من Git. التحديثات القادمة يجب أن توقَّع بنفس المفتاح وإلا رفض أندرويد التثبيت فوق النسخة الحالية.
+
+## البناء
+
+المتطلبات: JDK 17 وAndroid SDK (platforms;android-34 وbuild-tools;34.0.0).
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export ANDROID_HOME=/path/to/android-sdk
+bash scripts/build-apk.sh   # الناتج: build/The-Knowledge-Pack.apk
+```
+
+لإصدار تحديث: ارفع `versionCode`/`versionName` في `app/AndroidManifest.xml`، حدّث البيانات إن لزم، وابنِ بنفس مفتاح التوقيع.
+
+أيقونات التطبيق (`app/res/mipmap-*/ic_launcher*.png`) لا تُرفع إلى GitHub كملفات ثنائية؛ تُولَّد محليًا بسكربت `scripts/generate_icons.py` (يتطلب Pillow)، وسكربت البناء يستدعيه تلقائيًا إذا غابت الأيقونات.
+
+---
+
+## English summary
+
+Standalone Android app (signed APK, WebView UI in Arabic RTL) for The Knowledge Pack: approved send items with one-tap WhatsApp/email, conditional/blocked items for decision, 59 customers with search/filters/profiles, overview and shareable activity log. Works fully offline with embedded data; optional live sync via Supabase (Postgres + Auth + RLS) using only the anon/publishable key in the app — never the service_role key. **Keep this GitHub repository private**: the embedded data and seed contain real customer contacts. Build with `scripts/build-apk.sh` (JDK 17 + Android SDK 34, no Gradle). Updates must be signed with the same keystore kept locally in `keystore/` (gitignored).

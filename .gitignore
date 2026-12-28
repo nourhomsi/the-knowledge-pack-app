@@ -1,0 +1,20 @@
+# أسرار ومفاتيح — لا تُرفع أبدًا
+keystore/
+*.keystore
+*.jks
+passwords.env
+.env
+.env.*
+
+# أيقونات مولّدة محليًا بـ scripts/generate_icons.py — لا تُرفع كملفات ثنائية
+app/res/mipmap-*/ic_launcher*.png
+
+# مخرجات البناء
+build/
+*.apk
+*.aab
+
+# أدوات محلية
+tools/
+.DS_Store
+__pycache__/
