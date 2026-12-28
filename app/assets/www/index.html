@@ -92,7 +92,7 @@ h2.sec{font-size:17px;margin:16px 2px 10px}
 <script>
 "use strict";
 /* ===== الحالة المحلية ===== */
-var LS="tkp_state_v1", LS_SESS="tkp_session_v1";
+var LS="tkp_state_v1", LS_SESS="tkp_session_v1", LS_EMAIL="tkp_email_v1";
 var DATA=window.TKP_DATA, CFG=window.TKP_CONFIG||{};
 var state=load();
 function load(){try{var s=JSON.parse(localStorage.getItem(LS));
@@ -741,9 +741,59 @@ function session(){try{return JSON.parse(localStorage.getItem(LS_SESS));}catch(e
 function role(){var s=session();return (s&&s.role==="admin")?"admin":"client";}
 function isAdmin(){return role()==="admin";}
 function storeSession(j,email){
-  var r=(j.user&&j.user.app_metadata&&j.user.app_metadata.role)||(session()||{}).role||"client";
+  var prev=session()||{};
+  var r=(j.user&&j.user.app_metadata&&j.user.app_metadata.role)||prev.role||"client";
+  var em=email||prev.email||"";
   localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,
-    refresh_token:j.refresh_token||(session()||{}).refresh_token,email:email||(session()||{}).email||"",role:r}));
+    refresh_token:j.refresh_token||prev.refresh_token,email:em,role:r,
+    expires_at:j.expires_at?(j.expires_at*1000):(j.expires_in?(Date.now()+j.expires_in*1000):prev.expires_at||0)}));
+  /* البريد فقط يُحفظ لتعبئته عند الحاجة؛ كلمة المرور لا تُحفظ أبدًا */
+  if(em)localStorage.setItem(LS_EMAIL,em);
+  scheduleRefresh();
+}
+/* تجديد استباقي قبل انتهاء رمز الدخول (صلاحيته ساعة) ما دام التطبيق مفتوحًا،
+   حتى لا تنتهي الجلسة أثناء الاستخدام أصلًا. */
+var refreshTimer=null;
+function scheduleRefresh(){
+  clearTimeout(refreshTimer);
+  var s=session();if(!s||!s.refresh_token)return;
+  var exp=s.expires_at||tokenExp(s.access_token);
+  if(!exp)return;
+  var wait=Math.max(5000,exp-Date.now()-120000);
+  refreshTimer=setTimeout(function(){
+    refreshSession().catch(function(e){handleRefreshFailure(e);});
+  },Math.min(wait,2147483000));
+}
+function tokenExp(tok){
+  if(!tok)return 0;
+  try{var p=JSON.parse(atob(tok.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));
+    return p.exp?p.exp*1000:0;}catch(e){return 0;}
+}
+/* رفض نهائي من الخادم (جلسة ملغاة/رمز تجديد غير صالح) مقابل فشل عابر
+   (انقطاع نت، 429، خطأ خادم): الأول فقط ينهي الجلسة، والثاني يُبقيها
+   ويعيد المحاولة عند عودة النت. */
+function isDefinitiveAuthReject(e){
+  if(!e||!e.status)return false;
+  if(e.status!==400&&e.status!==401&&e.status!==403)return false;
+  var m=String(e.message||"")+" "+String(e.code||"");
+  return /invalid_grant|refresh_token|invalid.*token|token.*(invalid|expired|revoked|not.?found)|session.*(expired|not.?found|revoked)/i.test(m);
+}
+function handleRefreshFailure(e){
+  if(isDefinitiveAuthReject(e)){expireSession();return;}
+  /* فشل عابر: الجلسة باقية، إعادة محاولة بعد دقيقة وعند عودة النت */
+  clearTimeout(refreshTimer);
+  refreshTimer=setTimeout(function(){
+    if(session())refreshSession().then(function(){syncNow(false);})
+      .catch(function(e2){handleRefreshFailure(e2);});
+  },60000);
+}
+function expireSession(){
+  var s=session();
+  if(s&&s.email)localStorage.setItem(LS_EMAIL,s.email);
+  localStorage.removeItem(LS_SESS);
+  clearTimeout(refreshTimer);
+  tab="send";showLogin();setLoginBusy(false);
+  loginError("انتهت جلستك من الخادم. سجّل الدخول من جديد.");
 }
 function fetchRole(){
   if(!gateOn()||!session())return;
@@ -782,15 +832,26 @@ function api(path,opts){
       /* جلسة منتهية أثناء المزامنة: جدّدها مرة واحدة وأعد الطلب، بدل فشل صامت/متكرر */
       if(e&&e.status===401&&!opts.noAuth&&!opts._retried&&session()&&session().refresh_token){
         return refreshSession().then(function(){
-          var o2={};for(var k in opts)o2[k]=opts[k];o2._retried=true;return api(path,o2);});
+          var o2={};for(var k in opts)o2[k]=opts[k];o2._retried=true;return api(path,o2);})
+        .catch(function(re){
+          /* رفض نهائي للتجديد = جلسة ملغاة فعليًا: شاشة دخول ببريد معبأ.
+             فشل عابر: تبقى الجلسة ويظهر خطأ المزامنة فقط. */
+          if(isDefinitiveAuthReject(re))expireSession();
+          throw e;});
       }
       throw e;});
 }
+/* طلب تجديد واحد في كل مرة: رمز التجديد يُدوَّر عند كل استعمال،
+   وتجديدان متزامنان بنفس الرمز يجعلان الثاني يفشل كأنه ملغى. */
+var refreshInFlight=null;
 function refreshSession(){
+  if(refreshInFlight)return refreshInFlight;
   var s=session();
   if(!s||!s.refresh_token)return Promise.reject(new Error("no refresh token"));
-  return api("/auth/v1/token?grant_type=refresh_token",{method:"POST",noAuth:true,body:{refresh_token:s.refresh_token}})
-    .then(function(j){storeSession(j,s.email);return j;});
+  refreshInFlight=api("/auth/v1/token?grant_type=refresh_token",{method:"POST",noAuth:true,body:{refresh_token:s.refresh_token}})
+    .then(function(j){refreshInFlight=null;storeSession(j,s.email);return j;})
+    .catch(function(e){refreshInFlight=null;throw e;});
+  return refreshInFlight;
 }
 /* ===== بوابة تسجيل الدخول =====
    ما دام إعداد Supabase موجودًا: لا واجهات ولا بيانات قبل نجاح الدخول،
@@ -805,6 +866,8 @@ function tokenValid(tok){
 function showLogin(){
   document.getElementById("app").style.display="none";
   document.getElementById("login").style.display="flex";
+  var em=document.getElementById("l_email");
+  if(em&&!em.value)em.value=localStorage.getItem(LS_EMAIL)||(session()||{}).email||"";
   document.body.style.paddingBottom="0";
   var v=document.getElementById("view");if(v)v.innerHTML="";
   var t=document.getElementById("tabs");if(t)t.innerHTML="";
@@ -854,7 +917,9 @@ function login(){
 }
 function logout(){
   var s=session();
+  if(s&&s.email)localStorage.setItem(LS_EMAIL,s.email);
   localStorage.removeItem(LS_SESS);
+  clearTimeout(refreshTimer);
   document.getElementById("l_pass").value="";
   tab="send";showLogin();loginError("");
   if(s&&s.access_token&&gateOn()){
@@ -865,14 +930,17 @@ function logout(){
 function bootGate(){
   if(!gateOn()){enterApp();return;}
   var s=session();
-  if(s&&tokenValid(s.access_token)){enterApp();fetchRole();syncNow(false);return;}
-  showLogin();
-  if(s&&s.refresh_token){
-    setLoginBusy(true);loginMsg("جارٍ التحقق من جلستك المحفوظة…");
-    refreshSession()
-      .then(function(){enterApp();fetchRole();syncNow(false);})
-      .catch(function(){localStorage.removeItem(LS_SESS);setLoginBusy(false);
-        loginError("انتهت جلستك المحفوظة. سجّل الدخول من جديد.");});
+  if(!s||(!s.access_token&&!s.refresh_token)){showLogin();return;}
+  /* جلسة محفوظة = دخول مباشر للواجهات بالبيانات المحفوظة، حتى لو انتهى
+     رمز الدخول أو انقطع النت. التجديد والمزامنة يعملان في الخلفية،
+     ولا تظهر شاشة الدخول إلا عند خروج يدوي أو رفض نهائي من الخادم. */
+  enterApp();
+  scheduleRefresh();
+  var proceed=function(){fetchRole();syncNow(false);};
+  if(tokenValid(s.access_token)){proceed();return;}
+  if(s.refresh_token){
+    refreshSession().then(proceed)
+      .catch(function(e){handleRefreshFailure(e);});
   }
 }
 var syncTimer=null;
@@ -979,7 +1047,13 @@ function syncNow(manual){
         +". تأكد من النت واضغط «مزامنة الآن» لإعادة المحاولة.");});
 }
 /* عودة النت: زامِن التعديلات المعلّقة تلقائيًا دون انتظار ضغطة */
-window.addEventListener("online",function(){if(session())syncNow(false);});
+window.addEventListener("online",function(){
+  var s=session();if(!s)return;
+  if(s.refresh_token&&!tokenValid(s.access_token)){
+    refreshSession().then(function(){fetchRole();syncNow(false);})
+      .catch(function(e){handleRefreshFailure(e);});
+  }else syncNow(false);
+});
 bootGate();
 </script>
 </body>
