@@ -379,7 +379,25 @@ function api(path,opts){
   if(opts.prefer)headers["Prefer"]=opts.prefer;
   return fetch(CFG.SUPABASE_URL.replace(/\/$/,"")+path,{method:opts.method||"GET",headers:headers,body:opts.body?JSON.stringify(opts.body):undefined})
     .then(function(r){return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}
-      if(!r.ok)throw new Error((j&&(j.message||j.msg||j.error_description))||("HTTP "+r.status));return j;});});
+      if(!r.ok){var err=new Error((j&&(j.message||j.msg||j.error_description))||("HTTP "+r.status));
+        err.status=r.status;err.code=j&&j.code;throw err;}
+      return j;});})
+    .catch(function(e){
+      /* جلسة منتهية أثناء المزامنة: جدّدها مرة واحدة وأعد الطلب، بدل فشل صامت/متكرر */
+      if(e&&e.status===401&&!opts.noAuth&&!opts._retried&&session()&&session().refresh_token){
+        return refreshSession().then(function(){
+          var o2={};for(var k in opts)o2[k]=opts[k];o2._retried=true;return api(path,o2);});
+      }
+      throw e;});
+}
+function refreshSession(){
+  var s=session();
+  if(!s||!s.refresh_token)return Promise.reject(new Error("no refresh token"));
+  return api("/auth/v1/token?grant_type=refresh_token",{method:"POST",noAuth:true,body:{refresh_token:s.refresh_token}})
+    .then(function(j){
+      localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,
+        refresh_token:j.refresh_token||s.refresh_token,email:s.email||""}));
+      return j;});
 }
 /* ===== بوابة تسجيل الدخول =====
    ما دام إعداد Supabase موجودًا: لا واجهات ولا بيانات قبل نجاح الدخول،
@@ -458,10 +476,8 @@ function bootGate(){
   showLogin();
   if(s&&s.refresh_token){
     setLoginBusy(true);loginMsg("جارٍ التحقق من جلستك المحفوظة…");
-    api("/auth/v1/token?grant_type=refresh_token",{method:"POST",noAuth:true,body:{refresh_token:s.refresh_token}})
-      .then(function(j){
-        localStorage.setItem(LS_SESS,JSON.stringify({access_token:j.access_token,refresh_token:j.refresh_token||s.refresh_token,email:s.email||""}));
-        enterApp();syncNow(false);})
+    refreshSession()
+      .then(function(){enterApp();syncNow(false);})
       .catch(function(){localStorage.removeItem(LS_SESS);setLoginBusy(false);
         loginError("انتهت جلستك المحفوظة. سجّل الدخول من جديد.");});
   }
@@ -520,8 +536,12 @@ function syncNow(manual){
     })
     .catch(function(e){save();renderSyncBar();
       var dirty=Object.keys(state.dirtyC).length+Object.keys(state.dirtyI).length+state.dirtyA.length;
-      if(dirty||manual)toast("التعليم محفوظ على الجهاز، لكن المزامنة فشلت. تأكد من النت واضغط «مزامنة الآن» لإعادة المحاولة.");});
+      if(dirty||manual)toast("التعليم محفوظ على الجهاز، لكن المزامنة فشلت"
+        +(e&&e.status?(" (رمز "+e.status+")"):" (تعذّر الاتصال)")
+        +". تأكد من النت واضغط «مزامنة الآن» لإعادة المحاولة.");});
 }
+/* عودة النت: زامِن التعديلات المعلّقة تلقائيًا دون انتظار ضغطة */
+window.addEventListener("online",function(){if(session())syncNow(false);});
 bootGate();
 </script>
 </body>

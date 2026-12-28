@@ -100,3 +100,9 @@ create policy "authenticated full access" on public.items
 drop policy if exists "authenticated full access" on public.activity;
 create policy "authenticated full access" on public.activity
   for all to authenticated using (true) with check (true);
+
+-- صلاحيات الجداول نفسها: سياسات RLS لا تكفي وحدها؛ دون GRANT يرفض PostgREST
+-- كل طلب بـ42501 permission denied حتى للمستخدم المسجل. لا صلاحيات لـanon إطلاقًا.
+grant select, insert, update, delete on public.customers, public.items, public.activity to authenticated;
+grant select, insert, update, delete on public.customers, public.items, public.activity to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
