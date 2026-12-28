@@ -143,7 +143,7 @@ function counts(){
 }
 function visibleTabs(){return isAdmin()?TABS:TABS.filter(function(t){return t[0]==="send"||t[0]==="customers";});}
 function renderTabs(){
-  var c=counts(),n={send:c.approved,decide:c.conditional+c.blocked,customers:allCustomers().length,overview:""};
+  var c=counts(),n={send:c.approved,decide:c.conditional+c.blocked,customers:activeCustomers().length,overview:""};
   document.getElementById("tabs").innerHTML=visibleTabs().map(function(t){
     return '<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'<span class="n">'+(n[t[0]]===""?"&nbsp;":n[t[0]])+"</span></button>";
   }).join("");
@@ -260,13 +260,25 @@ function decide(key,approve){
 }
 
 var STATUSES=["New Lead","Qualified","Contact Approved","Contacted","Interested","Quotation Requested","Negotiation","Won","Lost","Follow-up Required"];
+var PENDING="Pending Review", REJECTED="Rejected";
+function statusLabel(st){return st===PENDING?"بانتظار مراجعة أحمد":st===REJECTED?"مرفوض":st;}
+function statusChip(st){var cls=st===PENDING?"chip warn":st===REJECTED?"chip bad":"chip";
+  return '<span class="'+cls+'">'+esc(statusLabel(st))+"</span>";}
+function pendingCustomers(){return allCustomers().filter(function(c){return cState(c).status===PENDING;});}
+function activeCustomers(){return allCustomers().filter(function(c){return cState(c).status!==REJECTED;});}
 function viewCustomers(){
-  var h=isAdmin()?'<div class="row" style="margin:0 0 12px"><button class="btn primary" onclick="openAddCustomer()">＋ إضافة عميل</button></div>':"";
+  var h='<div class="row" style="margin:0 0 12px"><button class="btn primary" onclick="openAddCustomer()">'
+    +(isAdmin()?"＋ إضافة عميل":"＋ إضافة عميل للمراجعة")+"</button></div>";
+  var pend=pendingCustomers().length;
+  if(isAdmin()&&pend)h+='<div class="cond" style="margin:0 0 12px"><b>'+pend
+    +' عميل بانتظار مراجعتك</b> (إضافات رمضان) — راجع واعتمد أو ارفض.'
+    +'<div class="row"><button class="btn primary" onclick="custStatus=\''+PENDING+'\';render()">عرض بانتظار المراجعة</button></div></div>';
   h+='<input type="search" placeholder="ابحث باسم العميل أو القطاع أو المحافظة…" value="'+esc(custQ)+'" oninput="custQ=this.value;renderList()">'
     +'<div class="filters" style="margin-top:8px"><select onchange="custPri=this.value;renderList()">'
     +'<option value="all">كل الأولويات</option>'+["A","B","C"].map(function(p){return '<option value="'+p+'"'+(custPri===p?" selected":"")+">أولوية "+p+"</option>";}).join("")+"</select>"
     +'<select onchange="custStatus=this.value;renderList()"><option value="all">كل الحالات</option>'
-    +STATUSES.map(function(s){return '<option'+(custStatus===s?" selected":"")+">"+s+"</option>";}).join("")+"</select></div>"
+    +(STATUSES.concat(isAdmin()?[PENDING,REJECTED]:[PENDING]))
+      .map(function(s){return '<option value="'+s+'"'+(custStatus===s?" selected":"")+">"+statusLabel(s)+"</option>";}).join("")+"</select></div>"
     +'<div id="custlist">'+custListHTML()+'</div>';
   return h;
 }
@@ -274,6 +286,7 @@ function renderList(){var el=document.getElementById("custlist");if(el)el.innerH
 function custListHTML(){
   var q=custQ.trim().toLowerCase();
   var list=allCustomers().filter(function(c){
+    if(cState(c).status===REJECTED&&custStatus!==REJECTED)return false;
     if(custPri!=="all"&&c.priority!==custPri)return false;
     if(custStatus!=="all"&&cState(c).status!==custStatus)return false;
     if(q&&((c.name+" "+c.category+" "+c.governorate+" "+c.city).toLowerCase().indexOf(q)<0))return false;
@@ -282,10 +295,13 @@ function custListHTML(){
   if(!list.length)return '<div class="empty">لا نتائج مطابقة.</div>';
   return list.map(function(c){
     var cs=cState(c);
+    var review=(isAdmin()&&cs.status===PENDING)
+      ?'<div class="row"><button class="btn primary" onclick="event.stopPropagation();approveCustomer(\''+c.leadId+'\')">اعتماد</button>'
+       +'<button class="btn danger" onclick="event.stopPropagation();rejectCustomer(\''+c.leadId+'\')">رفض</button></div>':"";
     return '<div class="card" onclick="openCustomer(\''+c.leadId+'\')"><h3>'+esc(c.name)+'</h3>'
       +'<div class="meta">'+esc(c.category)+(c.governorate?" — "+esc(c.governorate):"")+(c.city?"، "+esc(c.city):"")+"</div>"
-      +'<div class="chips"><span class="chip '+esc(c.priority)+'">أولوية '+esc(c.priority)+'</span><span class="chip">'+esc(cs.status)+"</span>"
-      +(cs.nextFollowUp?'<span class="chip warn">متابعة: '+esc(cs.nextFollowUp)+"</span>":"")+"</div></div>";
+      +'<div class="chips"><span class="chip '+esc(c.priority)+'">أولوية '+esc(c.priority)+"</span>"+statusChip(cs.status)
+      +(cs.nextFollowUp?'<span class="chip warn">متابعة: '+esc(cs.nextFollowUp)+"</span>":"")+"</div>"+review+"</div>";
   }).join("");
 }
 function kv(label,val,link){
@@ -298,7 +314,10 @@ function openCustomer(leadId){
   var rel=DATA.items.filter(function(it){return it.leadId===leadId
     &&(isAdmin()||iState(it).state==="approved"||iState(it).state==="sent");});
   var h="<h3 style='margin:0 0 6px'>"+esc(c.name)+"</h3>";
-  h+='<div class="chips"><span class="chip '+esc(c.priority)+'">أولوية '+esc(c.priority)+'</span><span class="chip">'+esc(cs.status)+"</span></div>";
+  h+='<div class="chips"><span class="chip '+esc(c.priority)+'">أولوية '+esc(c.priority)+"</span>"+statusChip(cs.status)+"</div>";
+  if(cs.status===PENDING)h+='<div class="cond">هذا العميل <b>بانتظار مراجعة أحمد</b>'
+    +(isAdmin()?" — اعتمده ليصبح عميلًا عاديًا، أو ارفضه فيختفي من القوائم وواجهة رمضان."
+               :" — لن تُرسل له أي رسائل قبل اعتماد أحمد.")+"</div>";
   h+='<div class="kv">'
     +kv("القطاع",c.category)+kv("المنتجات",c.products)
     +kv("المحافظة",c.governorate)+kv("المدينة",c.city)
@@ -312,8 +331,11 @@ function openCustomer(leadId){
     return '<div class="meta">• '+esc(itemTitle(it))+" — "+esc(iState(it).state)+" ("+(it.channel==="whatsapp"?"واتساب":"بريد")+")</div>";
   }).join("");
   if(isAdmin()){
+    if(cs.status===PENDING)h+='<div class="row"><button class="btn primary" onclick="approveCustomer(\''+leadId+'\')">اعتماد العميل</button>'
+      +'<button class="btn danger" onclick="rejectCustomer(\''+leadId+'\')">رفض العميل</button></div>';
     h+='<label>حالة العميل</label><select id="f_status">'
-      +STATUSES.map(function(s){return "<option"+(cs.status===s?" selected":"")+">"+s+"</option>";}).join("")+"</select>";
+      +STATUSES.concat([PENDING,REJECTED]).map(function(s){
+        return '<option value="'+s+'"'+(cs.status===s?" selected":"")+">"+statusLabel(s)+"</option>";}).join("")+"</select>";
     h+='<label>ملاحظة التطبيق</label><textarea id="f_note" rows="3" placeholder="اكتب ملاحظة…">'+esc(cs.appNote)+"</textarea>";
     h+='<label>موعد المتابعة القادم</label><input type="date" id="f_follow" value="'+esc(cs.nextFollowUp)+'">';
     h+='<div class="row"><button class="btn primary" onclick="saveCustomer(\''+leadId+'\')">حفظ</button>'
@@ -341,7 +363,39 @@ function saveCustomer(leadId){
   save();closeSheet();render();toast("اتحفظ على الجهاز");syncSoon();
 }
 
-/* ===== إضافة عميل يدويًا (admin فقط؛ العميل عرض فقط وقاعدة البيانات تمنع إدخاله) ===== */
+/* ===== مراجعة أحمد لإضافات رمضان ===== */
+function setCustomerStatus(leadId,status,logText,toastText){
+  var o=state.customers[leadId]||{};o.status=status;o.updatedAt=nowISO();
+  state.customers[leadId]=o;state.dirtyC[leadId]=1;
+  logAct(logText,null,leadId);save();closeSheet();render();toast(toastText);syncSoon();
+}
+function approveCustomer(leadId){
+  if(!isAdmin()){toast("اعتماد العملاء صلاحية أحمد فقط");return;}
+  var c=cust(leadId);if(!c||cState(c).status!==PENDING)return;
+  setCustomerStatus(leadId,"New Lead","اعتماد أحمد للعميل "+c.name+" (إضافة رمضان)",
+    "اتعتمد العميل "+c.name+" وبقى عميلًا عاديًا");
+}
+function rejectCustomer(leadId){
+  if(!isAdmin()){toast("رفض العملاء صلاحية أحمد فقط");return;}
+  var c=cust(leadId);if(!c||cState(c).status!==PENDING)return;
+  var h="<h3 style='margin:0 0 8px'>رفض العميل؟</h3>"
+    +'<div class="kv">هيترفض <b>'+esc(c.name)+"</b> ويختفي من القوائم الفعالة ومن واجهة رمضان، "
+    +"مع بقاء سجل النشاط. لن تُرسل له أي رسائل.</div>"
+    +'<div class="row"><button class="btn danger" onclick="confirmRejectCustomer(\''+leadId+'\')">نعم، ارفض</button>'
+    +'<button class="btn ghost" onclick="closeSheet()">إلغاء</button></div>';
+  document.getElementById("sheetbox").innerHTML=h;
+  document.getElementById("sheet").style.display="block";
+}
+function confirmRejectCustomer(leadId){
+  if(!isAdmin()){toast("رفض العملاء صلاحية أحمد فقط");return;}
+  var c=cust(leadId);if(!c)return;
+  setCustomerStatus(leadId,REJECTED,"رفض أحمد للعميل "+c.name+" (إضافة رمضان)",
+    "اترفض العميل "+c.name+" واختفى من القوائم");
+}
+
+/* ===== إضافة عميل يدويًا =====
+   أحمد: إضافة مباشرة معتمدة. رمضان: نفس النموذج لكن الحالة قسرًا
+   «بانتظار مراجعة أحمد» والمصدر «إضافة من رمضان» (وقاعدة البيانات تفرض ذلك). ===== */
 function normPhone(v){var d=String(v||"").replace(/[^0-9]/g,"");return d.length>10?d.slice(-10):d;}
 function normName(v){return String(v||"").trim().toLowerCase().replace(/\s+/g," ");}
 function cleanUrl(v){
@@ -351,11 +405,12 @@ function cleanUrl(v){
 }
 function validUrl(v){return /^https?:\/\/[^\s]+\.[^\s]+$/.test(v);}
 function openAddCustomer(){
-  if(!isAdmin()){toast("إضافة العملاء صلاحية أحمد فقط");return;}
   function f(id,label,ph,type){return '<label>'+label+'</label><input id="'+id+'" type="'+(type||"text")
     +'" placeholder="'+(ph||"")+'">';}
   var h="<h3 style='margin:0 0 4px'>إضافة عميل جديد</h3>"
-    +'<div class="meta">الاسم إلزامي، وباقي الحقول اختيارية. هيتحفظ على الجهاز ويتزامن مع قاعدة البيانات.</div>'
+    +'<div class="meta">الاسم إلزامي، وباقي الحقول اختيارية. '
+    +(isAdmin()?"هيتحفظ على الجهاز ويتزامن مع قاعدة البيانات."
+               :"هيتحفظ بحالة «بانتظار مراجعة أحمد» ويتزامن، ولن تُرسل له رسائل قبل اعتماده.")+'</div>'
     +f("a_name","اسم الشركة / العميل *","مثال: شركة النور للتمور")
     +f("a_category","النشاط / التصنيف","مثال: تمور وتعبئة")
     +f("a_products","المنتجات","مثال: علب تمور 1كجم")
@@ -368,8 +423,9 @@ function openAddCustomer(){
     +f("a_website","الموقع الإلكتروني","example.com","url")
     +'<label>الأولوية</label><select id="a_priority">'
     +["A","B","C"].map(function(p){return '<option value="'+p+'"'+(p==="C"?" selected":"")+">أولوية "+p+"</option>";}).join("")+"</select>"
-    +'<label>الحالة</label><select id="a_status">'
-    +STATUSES.map(function(st){return "<option"+(st==="New Lead"?" selected":"")+">"+st+"</option>";}).join("")+"</select>"
+    +(isAdmin()?'<label>الحالة</label><select id="a_status">'
+      +STATUSES.map(function(st){return "<option"+(st==="New Lead"?" selected":"")+">"+st+"</option>";}).join("")+"</select>"
+      :'<div class="cond" style="margin-top:12px">الحالة: <b>بانتظار مراجعة أحمد</b></div>')
     +'<label>ملاحظات</label><textarea id="a_notes" rows="3" placeholder="أي ملاحظة عن العميل…"></textarea>'
     +'<label>موعد المتابعة</label><input type="date" id="a_follow">'
     +'<div id="a_err" style="display:none;background:#fbe3e1;border:1px solid #e5b4b0;color:var(--bad);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.7;margin-top:14px"></div>'
@@ -394,14 +450,14 @@ function findDuplicate(c){
 }
 var pendingManual=null;
 function saveManualCustomer(force){
-  if(!isAdmin()){toast("إضافة العملاء صلاحية أحمد فقط");return;}
   var c=pendingManual;
   if(!force||!c){
     c={name:fieldVal("a_name"),category:fieldVal("a_category"),products:fieldVal("a_products"),
       governorate:fieldVal("a_governorate"),city:fieldVal("a_city"),phone:fieldVal("a_phone"),
       email:fieldVal("a_email"),facebook:cleanUrl(fieldVal("a_facebook")),
       instagram:cleanUrl(fieldVal("a_instagram")),website:cleanUrl(fieldVal("a_website")),
-      priority:fieldVal("a_priority")||"C",status:fieldVal("a_status")||"New Lead",
+      priority:fieldVal("a_priority")||"C",
+      status:isAdmin()?(fieldVal("a_status")||"New Lead"):PENDING,
       notes:fieldVal("a_notes"),nextFollowUp:fieldVal("a_follow")};
     if(!c.name){addError("اكتب اسم الشركة / العميل أولًا — الاسم إلزامي.");return;}
     if(c.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)){
@@ -432,28 +488,32 @@ function saveManualCustomer(force){
   var custObj={leadId:leadId,name:c.name,category:c.category,products:c.products,
     governorate:c.governorate,city:c.city,website:c.website,facebook:c.facebook,
     instagram:c.instagram,linkedin:"",phone:c.phone,email:c.email,contactPerson:"",
-    source:"إضافة يدوية من التطبيق",evidence:"",packagingNeed:"",packagingType:"",
+    source:isAdmin()?"إضافة يدوية من التطبيق":"إضافة من رمضان",
+    evidence:"",packagingNeed:"",packagingType:"",
     priority:c.priority,confidence:"",status:c.status,notes:c.notes,opportunity:"",
     quality:"",verifiedDate:"",appNote:"",nextFollowUp:c.nextFollowUp};
   state.manualCustomers[leadId]=custObj;
   state.customers[leadId]={status:c.status,appNote:"",nextFollowUp:c.nextFollowUp,updatedAt:nowISO()};
   state.dirtyC[leadId]=1;
-  logAct("إضافة عميل يدويًا: "+c.name,null,leadId);
+  logAct(isAdmin()?("إضافة عميل يدويًا: "+c.name)
+                   :("إضافة عميل من رمضان بانتظار مراجعة أحمد: "+c.name),null,leadId);
   save();closeSheet();tab="customers";custQ="";render();
-  toast("اتضاف العميل "+c.name+" — بيتحفظ ويتزامن");syncSoon();
+  toast(isAdmin()?("اتضاف العميل "+c.name+" — بيتحفظ ويتزامن")
+                 :("اتضاف العميل "+c.name+" بانتظار مراجعة أحمد — بيتحفظ ويتزامن"));syncSoon();
 }
 
 function viewOverview(){
   var c=counts();
-  var byStatus={};allCustomers().forEach(function(x){var s=cState(x).status;byStatus[s]=(byStatus[s]||0)+1;});
+  var byStatus={};activeCustomers().forEach(function(x){var s=cState(x).status;byStatus[s]=(byStatus[s]||0)+1;});
   var h='<div class="stats">'
-    +'<div class="stat"><b>'+allCustomers().length+'</b><span>عميلًا في CRM</span></div>'
+    +'<div class="stat"><b>'+activeCustomers().length+'</b><span>عميلًا في CRM</span></div>'
+    +'<div class="stat"><b>'+pendingCustomers().length+'</b><span>عميلًا بانتظار مراجعتك</span></div>'
     +'<div class="stat"><b>'+c.approved+'</b><span>بندًا معتمدًا بانتظار الإرسال</span></div>'
     +'<div class="stat"><b>'+c.sent+'</b><span>بندًا تم إرساله</span></div>'
     +'<div class="stat"><b>'+(c.conditional+c.blocked)+'</b><span>بندًا بانتظار قرار ('+c.conditional+' مشروط + '+c.blocked+' محظور)</span></div>'
     +"</div>";
   h+='<h2 class="sec">العملاء حسب الحالة</h2><div class="card">'
-    +Object.keys(byStatus).map(function(s){return '<div class="meta">'+esc(s)+": <b>"+byStatus[s]+"</b></div>";}).join("")+"</div>";
+    +Object.keys(byStatus).map(function(s){return '<div class="meta">'+esc(statusLabel(s))+": <b>"+byStatus[s]+"</b></div>";}).join("")+"</div>";
   h+='<div class="row"><button class="btn primary" onclick="exportActivity()">تصدير / مشاركة سجل النشاط</button></div>';
   h+='<div class="meta" style="margin-top:6px">شارك السجل مع أحمد واتساب عشان يحدّث CRM عنده بما تم على جهازك.</div>';
   if(syncConfigured()){
@@ -510,7 +570,7 @@ function renderSyncBar(){
 }
 function authHTML(){
   var s=session();
-  if(s)return '<div class="meta">مسجل الدخول: '+esc(s.email||"")+' — '+(isAdmin()?"صلاحيات كاملة (admin)":"صلاحيات محدودة: إرسال + عرض العملاء")+'</div>'
+  if(s)return '<div class="meta">مسجل الدخول: '+esc(s.email||"")+' — '+(isAdmin()?"صلاحيات كاملة (admin)":"صلاحيات محدودة: إرسال + عملاء (عرض وإضافة بمراجعة أحمد)")+'</div>'
     +'<div class="row"><button class="btn primary" onclick="syncNow(true)">مزامنة الآن</button>'
     +'<button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>';
   return '<div class="meta">غير مسجل الدخول.</div>';
@@ -650,6 +710,14 @@ function syncNow(manual){
     /* العميل: PATCH بالحقول المسموحة فقط (upsert الكامل ترفضه RLS لأنه إدخال).
        أي تعديل محلي خارج صلاحياته (قرار قديم مثلًا) يُلغى ويعود لحالة الخادم عند التنزيل. */
     Object.keys(state.dirtyC).forEach(function(id){var c=cust(id);if(!c){delete state.dirtyC[id];return;}
+      if(state.manualCustomers[id]){
+        /* إضافة رمضان الجديدة: إدخال فقط بحالة الانتظار (ignore-duplicates:
+           إعادة المحاولة لا تكرر ولا تحدّث صفًا اعتمده/رفضه أحمد في الأثناء) */
+        pushes.push(api("/rest/v1/customers?on_conflict=lead_id",
+          {method:"POST",prefer:"resolution=ignore-duplicates",body:[custRow(c)]})
+          .then(function(){delete state.dirtyC[id];}));
+        return;
+      }
       var st=cState(c).status;
       if(st!=="Contacted"&&st!=="Contact Approved"){delete state.dirtyC[id];
         if(state.customers[id])delete state.customers[id].status;return;}
@@ -685,6 +753,10 @@ function syncNow(manual){
         source:r.source,evidence:r.evidence,packagingNeed:r.packaging_need,packagingType:r.packaging_type,
         priority:r.priority,confidence:r.confidence,status:r.status,notes:r.notes,opportunity:r.opportunity,
         quality:r.quality,verifiedDate:r.verified_date};});
+      if(remoteC.length){var remoteIds={};remoteC.forEach(function(r){remoteIds[r.lead_id]=1;});
+        Object.keys(state.manualCustomers).forEach(function(id){
+          if(!remoteIds[id]&&!state.dirtyC[id]){delete state.manualCustomers[id];
+            delete state.customers[id];}});}
       remoteC.forEach(function(r){delete state.manualCustomers[r.lead_id];
         if(!state.dirtyC[r.lead_id])
         state.customers[r.lead_id]={status:r.status,appNote:r.app_note||"",nextFollowUp:r.next_follow_up||"",updatedAt:r.updated_at};});
