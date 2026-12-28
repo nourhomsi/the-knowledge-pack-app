@@ -192,14 +192,28 @@ function viewSend(){
   }).join("");
   return h;
 }
+/* تأكيد داخل الواجهة نفسها: حوار التأكيد الأصلي لا تعمل في WebView دون
+   WebChromeClient (ترجع false بصمت) فكان الزر يبدو معطّلًا. */
 function markSent(key){
   var it=item(key);if(!it)return;
-  if(!confirm("تأكيد أن بند "+(it.itemNumber||"")+" ("+it.customerName+") أُرسل فعليًا؟"))return;
+  if(iState(it).state==="sent")return;
+  var h="<h3 style='margin:0 0 8px'>تأكيد الإرسال</h3>"
+    +'<div class="kv">هل أُرسل <b>'+esc(itemTitle(it))+"</b> فعليًا عبر "
+    +(it.channel==="whatsapp"?"واتساب":"البريد")+"؟<br>"
+    +"هيتعلّم البند «تم الإرسال»، وحالة العميل تبقى Contacted، ويتسجل في النشاط ويتزامن.</div>"
+    +'<div class="row"><button class="btn primary" onclick="confirmMarkSent(\''+key+'\')">نعم، تم الإرسال</button>'
+    +'<button class="btn ghost" onclick="closeSheet()">إلغاء</button></div>';
+  document.getElementById("sheetbox").innerHTML=h;
+  document.getElementById("sheet").style.display="block";
+}
+function confirmMarkSent(key){
+  var it=item(key);if(!it)return;
+  closeSheet();
   state.items[key]={state:"sent",sentAt:nowISO(),updatedAt:nowISO()};state.dirtyI[key]=1;
   var c=cust(it.leadId);
   if(c){var o=state.customers[c.leadId]||{};o.status="Contacted";o.updatedAt=nowISO();state.customers[c.leadId]=o;state.dirtyC[c.leadId]=1;}
   logAct("تم إرسال "+itemTitle(it)+" عبر "+(it.channel==="whatsapp"?"واتساب":"بريد"),it.itemNumber,it.leadId);
-  save();render();toast("اتسجل الإرسال وحالة العميل بقت Contacted");syncSoon();
+  save();render();toast("اتسجل «تم الإرسال» — حالة العميل بقت Contacted");syncSoon();
 }
 function undoSent(key){
   var it=item(key);state.items[key]={state:"approved",sentAt:null,updatedAt:nowISO()};state.dirtyI[key]=1;
@@ -481,7 +495,7 @@ function syncNow(manual){
     pushes.push(api("/rest/v1/activity?on_conflict=client_id",{method:"POST",prefer:"resolution=ignore-duplicates",body:rows})
       .then(function(){state.dirtyA=[];}));
   }
-  Promise.all(pushes)
+  return Promise.all(pushes)
     .then(function(){return Promise.all([
       api("/rest/v1/customers?select=*&order=lead_id"),
       api("/rest/v1/items?select=*&order=item_number.nullslast")]);})
@@ -504,7 +518,9 @@ function syncNow(manual){
       state.lastSync=nowISO();save();render();
       if(manual)toast("اكتملت المزامنة");
     })
-    .catch(function(e){save();renderSyncBar();if(manual)toast("تعذّرت المزامنة (تعديلاتك محفوظة محليًا): "+e.message);});
+    .catch(function(e){save();renderSyncBar();
+      var dirty=Object.keys(state.dirtyC).length+Object.keys(state.dirtyI).length+state.dirtyA.length;
+      if(dirty||manual)toast("التعليم محفوظ على الجهاز، لكن المزامنة فشلت. تأكد من النت واضغط «مزامنة الآن» لإعادة المحاولة.");});
 }
 bootGate();
 </script>
