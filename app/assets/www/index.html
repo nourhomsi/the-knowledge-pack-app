@@ -95,10 +95,19 @@ h2.sec{font-size:17px;margin:16px 2px 10px}
 var LS="tkp_state_v1", LS_SESS="tkp_session_v1";
 var DATA=window.TKP_DATA, CFG=window.TKP_CONFIG||{};
 var state=load();
-function load(){try{var s=JSON.parse(localStorage.getItem(LS));if(s&&s.v===1)return s;}catch(e){}
-  return {v:1,customers:{},items:{},activity:[],lastSync:null,dirtyC:{},dirtyI:{},dirtyA:[]};}
+function load(){try{var s=JSON.parse(localStorage.getItem(LS));
+  if(s&&s.v===1){s.manualCustomers=s.manualCustomers||{};return s;}}catch(e){}
+  return {v:1,customers:{},items:{},activity:[],lastSync:null,dirtyC:{},dirtyI:{},dirtyA:[],manualCustomers:{}};}
 function save(){localStorage.setItem(LS,JSON.stringify(state));}
-function cust(leadId){for(var i=0;i<DATA.customers.length;i++)if(DATA.customers[i].leadId===leadId)return DATA.customers[i];return null;}
+function allCustomers(){
+  var seen={},out=[];
+  DATA.customers.forEach(function(c){seen[c.leadId]=1;out.push(c);});
+  Object.keys(state.manualCustomers||{}).forEach(function(id){
+    if(!seen[id])out.push(state.manualCustomers[id]);});
+  return out;
+}
+function cust(leadId){var list=allCustomers();
+  for(var i=0;i<list.length;i++)if(list[i].leadId===leadId)return list[i];return null;}
 function item(key){for(var i=0;i<DATA.items.length;i++)if(DATA.items[i].key===key)return DATA.items[i];return null;}
 function cState(c){var o=state.customers[c.leadId]||{};return {status:o.status||c.status,appNote:o.appNote||"",nextFollowUp:o.nextFollowUp||""};}
 function iState(it){var o=state.items[it.key]||{};return {state:o.state||it.state,sentAt:o.sentAt||null};}
@@ -134,7 +143,7 @@ function counts(){
 }
 function visibleTabs(){return isAdmin()?TABS:TABS.filter(function(t){return t[0]==="send"||t[0]==="customers";});}
 function renderTabs(){
-  var c=counts(),n={send:c.approved,decide:c.conditional+c.blocked,customers:DATA.customers.length,overview:""};
+  var c=counts(),n={send:c.approved,decide:c.conditional+c.blocked,customers:allCustomers().length,overview:""};
   document.getElementById("tabs").innerHTML=visibleTabs().map(function(t){
     return '<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'<span class="n">'+(n[t[0]]===""?"&nbsp;":n[t[0]])+"</span></button>";
   }).join("");
@@ -252,7 +261,8 @@ function decide(key,approve){
 
 var STATUSES=["New Lead","Qualified","Contact Approved","Contacted","Interested","Quotation Requested","Negotiation","Won","Lost","Follow-up Required"];
 function viewCustomers(){
-  var h='<input type="search" placeholder="ابحث باسم العميل أو القطاع أو المحافظة…" value="'+esc(custQ)+'" oninput="custQ=this.value;renderList()">'
+  var h=isAdmin()?'<div class="row" style="margin:0 0 12px"><button class="btn primary" onclick="openAddCustomer()">＋ إضافة عميل</button></div>':"";
+  h+='<input type="search" placeholder="ابحث باسم العميل أو القطاع أو المحافظة…" value="'+esc(custQ)+'" oninput="custQ=this.value;renderList()">'
     +'<div class="filters" style="margin-top:8px"><select onchange="custPri=this.value;renderList()">'
     +'<option value="all">كل الأولويات</option>'+["A","B","C"].map(function(p){return '<option value="'+p+'"'+(custPri===p?" selected":"")+">أولوية "+p+"</option>";}).join("")+"</select>"
     +'<select onchange="custStatus=this.value;renderList()"><option value="all">كل الحالات</option>'
@@ -263,7 +273,7 @@ function viewCustomers(){
 function renderList(){var el=document.getElementById("custlist");if(el)el.innerHTML=custListHTML();renderTabs();}
 function custListHTML(){
   var q=custQ.trim().toLowerCase();
-  var list=DATA.customers.filter(function(c){
+  var list=allCustomers().filter(function(c){
     if(custPri!=="all"&&c.priority!==custPri)return false;
     if(custStatus!=="all"&&cState(c).status!==custStatus)return false;
     if(q&&((c.name+" "+c.category+" "+c.governorate+" "+c.city).toLowerCase().indexOf(q)<0))return false;
@@ -331,11 +341,113 @@ function saveCustomer(leadId){
   save();closeSheet();render();toast("اتحفظ على الجهاز");syncSoon();
 }
 
+/* ===== إضافة عميل يدويًا (admin فقط؛ العميل عرض فقط وقاعدة البيانات تمنع إدخاله) ===== */
+function normPhone(v){var d=String(v||"").replace(/[^0-9]/g,"");return d.length>10?d.slice(-10):d;}
+function normName(v){return String(v||"").trim().toLowerCase().replace(/\s+/g," ");}
+function cleanUrl(v){
+  v=String(v||"").trim();if(!v)return"";
+  if(!/^https?:\/\//i.test(v))v="https://"+v;
+  return v;
+}
+function validUrl(v){return /^https?:\/\/[^\s]+\.[^\s]+$/.test(v);}
+function openAddCustomer(){
+  if(!isAdmin()){toast("إضافة العملاء صلاحية أحمد فقط");return;}
+  function f(id,label,ph,type){return '<label>'+label+'</label><input id="'+id+'" type="'+(type||"text")
+    +'" placeholder="'+(ph||"")+'">';}
+  var h="<h3 style='margin:0 0 4px'>إضافة عميل جديد</h3>"
+    +'<div class="meta">الاسم إلزامي، وباقي الحقول اختيارية. هيتحفظ على الجهاز ويتزامن مع قاعدة البيانات.</div>'
+    +f("a_name","اسم الشركة / العميل *","مثال: شركة النور للتمور")
+    +f("a_category","النشاط / التصنيف","مثال: تمور وتعبئة")
+    +f("a_products","المنتجات","مثال: علب تمور 1كجم")
+    +f("a_governorate","المحافظة","مثال: القاهرة")
+    +f("a_city","المدينة","")
+    +f("a_phone","الهاتف / واتساب","+20 1xx xxx xxxx","tel")
+    +f("a_email","البريد الإلكتروني","name@example.com","email")
+    +f("a_facebook","فيسبوك (رابط الصفحة)","facebook.com/…","url")
+    +f("a_instagram","إنستجرام (رابط الحساب)","instagram.com/…","url")
+    +f("a_website","الموقع الإلكتروني","example.com","url")
+    +'<label>الأولوية</label><select id="a_priority">'
+    +["A","B","C"].map(function(p){return '<option value="'+p+'"'+(p==="C"?" selected":"")+">أولوية "+p+"</option>";}).join("")+"</select>"
+    +'<label>الحالة</label><select id="a_status">'
+    +STATUSES.map(function(st){return "<option"+(st==="New Lead"?" selected":"")+">"+st+"</option>";}).join("")+"</select>"
+    +'<label>ملاحظات</label><textarea id="a_notes" rows="3" placeholder="أي ملاحظة عن العميل…"></textarea>'
+    +'<label>موعد المتابعة</label><input type="date" id="a_follow">'
+    +'<div id="a_err" style="display:none;background:#fbe3e1;border:1px solid #e5b4b0;color:var(--bad);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.7;margin-top:14px"></div>'
+    +'<div class="row"><button class="btn primary" onclick="saveManualCustomer(false)">حفظ العميل</button>'
+    +'<button class="btn ghost" onclick="closeSheet()">إلغاء</button></div>';
+  document.getElementById("sheetbox").innerHTML=h;
+  document.getElementById("sheet").style.display="block";
+}
+function addError(msg){var el=document.getElementById("a_err");
+  if(el){el.textContent=msg;el.style.display="block";}}
+function fieldVal(id){var el=document.getElementById(id);return el?el.value.trim():"";}
+function findDuplicate(c){
+  var phone=normPhone(c.phone),email=c.email.toLowerCase(),name=normName(c.name),hits=[];
+  allCustomers().forEach(function(x){
+    var why=[];
+    if(phone&&normPhone(x.phone)===phone)why.push("نفس رقم الهاتف");
+    if(email&&String(x.email||"").toLowerCase()===email)why.push("نفس البريد");
+    if(name&&normName(x.name)===name)why.push("نفس الاسم");
+    if(why.length)hits.push(x.name+" ("+why.join("، ")+")");
+  });
+  return hits;
+}
+var pendingManual=null;
+function saveManualCustomer(force){
+  if(!isAdmin()){toast("إضافة العملاء صلاحية أحمد فقط");return;}
+  var c=pendingManual;
+  if(!force||!c){
+    c={name:fieldVal("a_name"),category:fieldVal("a_category"),products:fieldVal("a_products"),
+      governorate:fieldVal("a_governorate"),city:fieldVal("a_city"),phone:fieldVal("a_phone"),
+      email:fieldVal("a_email"),facebook:cleanUrl(fieldVal("a_facebook")),
+      instagram:cleanUrl(fieldVal("a_instagram")),website:cleanUrl(fieldVal("a_website")),
+      priority:fieldVal("a_priority")||"C",status:fieldVal("a_status")||"New Lead",
+      notes:fieldVal("a_notes"),nextFollowUp:fieldVal("a_follow")};
+    if(!c.name){addError("اكتب اسم الشركة / العميل أولًا — الاسم إلزامي.");return;}
+    if(c.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)){
+      addError("البريد الإلكتروني شكله غير صحيح. تأكد منه أو سيبه فاضي.");return;}
+    if(c.phone&&normPhone(c.phone).length<7){
+      addError("رقم الهاتف قصير جدًا. تأكد منه أو سيبه فاضي.");return;}
+    var badUrl=[["فيسبوك",c.facebook],["إنستجرام",c.instagram],["الموقع",c.website]]
+      .filter(function(u){return u[1]&&!validUrl(u[1]);});
+    if(badUrl.length){addError("رابط "+badUrl[0][0]+" شكله غير صحيح. تأكد منه أو سيبه فاضي.");return;}
+    var dups=findDuplicate(c);
+    if(dups.length){
+      pendingManual=c;
+      var h="<h3 style='margin:0 0 8px'>تنبيه: احتمال تكرار</h3>"
+        +'<div class="kv">فيه عميل موجود أصلًا بنفس البيانات:<br>• '
+        +dups.map(esc).join("<br>• ")
+        +"<br><br>تحب تحفظ العميل الجديد رغم كده؟</div>"
+        +'<div class="row"><button class="btn primary" onclick="saveManualCustomer(true)">حفظ رغم التكرار</button>'
+        +'<button class="btn ghost" onclick="openAddCustomer()">رجوع للتعديل</button></div>';
+      document.getElementById("sheetbox").innerHTML=h;
+      document.getElementById("sheet").style.display="block";
+      return;
+    }
+  }
+  pendingManual=null;
+  var d=new Date(),pad=function(n){return (n<10?"0":"")+n;};
+  var leadId="TKP-"+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())
+    +"-M"+Date.now().toString(36).toUpperCase()+Math.floor(Math.random()*1296).toString(36).toUpperCase();
+  var custObj={leadId:leadId,name:c.name,category:c.category,products:c.products,
+    governorate:c.governorate,city:c.city,website:c.website,facebook:c.facebook,
+    instagram:c.instagram,linkedin:"",phone:c.phone,email:c.email,contactPerson:"",
+    source:"إضافة يدوية من التطبيق",evidence:"",packagingNeed:"",packagingType:"",
+    priority:c.priority,confidence:"",status:c.status,notes:c.notes,opportunity:"",
+    quality:"",verifiedDate:"",appNote:"",nextFollowUp:c.nextFollowUp};
+  state.manualCustomers[leadId]=custObj;
+  state.customers[leadId]={status:c.status,appNote:"",nextFollowUp:c.nextFollowUp,updatedAt:nowISO()};
+  state.dirtyC[leadId]=1;
+  logAct("إضافة عميل يدويًا: "+c.name,null,leadId);
+  save();closeSheet();tab="customers";custQ="";render();
+  toast("اتضاف العميل "+c.name+" — بيتحفظ ويتزامن");syncSoon();
+}
+
 function viewOverview(){
   var c=counts();
-  var byStatus={};DATA.customers.forEach(function(x){var s=cState(x).status;byStatus[s]=(byStatus[s]||0)+1;});
+  var byStatus={};allCustomers().forEach(function(x){var s=cState(x).status;byStatus[s]=(byStatus[s]||0)+1;});
   var h='<div class="stats">'
-    +'<div class="stat"><b>'+DATA.customers.length+'</b><span>عميلًا في CRM</span></div>'
+    +'<div class="stat"><b>'+allCustomers().length+'</b><span>عميلًا في CRM</span></div>'
     +'<div class="stat"><b>'+c.approved+'</b><span>بندًا معتمدًا بانتظار الإرسال</span></div>'
     +'<div class="stat"><b>'+c.sent+'</b><span>بندًا تم إرساله</span></div>'
     +'<div class="stat"><b>'+(c.conditional+c.blocked)+'</b><span>بندًا بانتظار قرار ('+c.conditional+' مشروط + '+c.blocked+' محظور)</span></div>'
@@ -573,7 +685,8 @@ function syncNow(manual){
         source:r.source,evidence:r.evidence,packagingNeed:r.packaging_need,packagingType:r.packaging_type,
         priority:r.priority,confidence:r.confidence,status:r.status,notes:r.notes,opportunity:r.opportunity,
         quality:r.quality,verifiedDate:r.verified_date};});
-      remoteC.forEach(function(r){if(!state.dirtyC[r.lead_id])
+      remoteC.forEach(function(r){delete state.manualCustomers[r.lead_id];
+        if(!state.dirtyC[r.lead_id])
         state.customers[r.lead_id]={status:r.status,appNote:r.app_note||"",nextFollowUp:r.next_follow_up||"",updatedAt:r.updated_at};});
       if(remoteI.length)DATA.items=remoteI.map(function(r){return {key:r.item_key,itemNumber:r.item_number,
         leadId:r.lead_id,customerName:r.customer_name,category:r.category,governorate:r.governorate,
@@ -586,7 +699,7 @@ function syncNow(manual){
     })
     .catch(function(e){save();renderSyncBar();
       var dirty=Object.keys(state.dirtyC).length+Object.keys(state.dirtyI).length+state.dirtyA.length;
-      if(dirty||manual)toast("التعليم محفوظ على الجهاز، لكن المزامنة فشلت"
+      if(dirty||manual)toast("التعديل محفوظ على الجهاز، لكن المزامنة فشلت"
         +(e&&e.status?(" (رمز "+e.status+")"):" (تعذّر الاتصال)")
         +". تأكد من النت واضغط «مزامنة الآن» لإعادة المحاولة.");});
 }
