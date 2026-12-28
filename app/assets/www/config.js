@@ -1,7 +1,7 @@
-// إعدادات المزامنة — تُملأ بعد إنشاء مشروع Supabase (انظر docs/supabase-setup.md)
-// ضع رابط المشروع ومفتاح anon/publishable فقط. ممنوع نهائيًا وضع مفتاح service_role هنا.
-// اتركهما فارغين ليعمل التطبيق بالبيانات المضمّنة محليًا دون مزامنة.
+// إعدادات المزامنة — مربوطة بمشروع Supabase الحقيقي (انظر docs/supabase-setup.md)
+// مفتاح anon/publishable فقط، وهو آمن داخل التطبيق بفضل Row Level Security.
+// ممنوع نهائيًا وضع مفتاح service_role هنا.
 window.TKP_CONFIG = {
-  SUPABASE_URL: "",
-  SUPABASE_ANON_KEY: ""
+  SUPABASE_URL: "https://sqorptbczmowmhtfywcb.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_Vr60YdBE7APbmXvzyZY_Kw_CeMgQl9D"
 };
