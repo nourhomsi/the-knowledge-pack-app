@@ -117,7 +117,7 @@ function allItems(){
 }
 function item(key){var list=allItems();
   for(var i=0;i<list.length;i++)if(list[i].key===key)return list[i];return null;}
-function cState(c){var o=state.customers[c.leadId]||{};return {status:o.status||c.status,appNote:o.appNote||"",nextFollowUp:o.nextFollowUp||""};}
+function cState(c){var o=state.customers[c.leadId]||{};return {status:o.status||c.status,appNote:o.appNote||"",nextFollowUp:o.nextFollowUp||c.nextFollowUp||"",inboundStatus:o.inboundStatus||c.inboundStatus||""};}
 function iState(it){var o=state.items[it.key]||{};return {state:o.state||it.state,sentAt:o.sentAt||null};}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function nowISO(){return new Date().toISOString();}
@@ -143,16 +143,16 @@ function sendLink(it){
 }
 
 /* ===== التبويبات ===== */
-var tab="send", sendFilter="all", custQ="", custPri="all", custStatus="all";
-var TABS=[["send","الإرسال"],["decide","القرار"],["customers","العملاء"],["overview","نظرة عامة"]];
+var tab="send", sendFilter="all", custQ="", custPri="all", custStatus="all", inboundFilter="needs_reply";
+var TABS=[["send","الإرسال"],["inbound","وارد الإعلانات"],["decide","القرار"],["customers","العملاء"],["overview","نظرة عامة"]];
 function counts(){
   var c={approved:0,conditional:0,blocked:0,sent:0,rejected:0};
   allItems().forEach(function(it){c[iState(it).state]++;});
   return c;
 }
-function visibleTabs(){return isAdmin()?TABS:TABS.filter(function(t){return t[0]==="send"||t[0]==="customers";});}
+function visibleTabs(){return isAdmin()?TABS:TABS.filter(function(t){return t[0]==="send"||t[0]==="inbound"||t[0]==="customers";});}
 function renderTabs(){
-  var c=counts(),n={send:c.approved,decide:c.conditional+c.blocked,customers:activeCustomers().length,overview:""};
+  var c=counts(),n={send:c.approved,inbound:inboundNeedsReply().length,decide:c.conditional+c.blocked,customers:activeCustomers().length,overview:""};
   document.getElementById("tabs").innerHTML=visibleTabs().map(function(t){
     return '<button class="'+(tab===t[0]?"on":"")+'" onclick="go(\''+t[0]+'\')">'+t[1]+'<span class="n">'+(n[t[0]]===""?"&nbsp;":n[t[0]])+"</span></button>";
   }).join("");
@@ -165,6 +165,7 @@ function render(){
   renderTabs();renderSyncBar();
   var v=document.getElementById("view");
   if(tab==="send")v.innerHTML=viewSend();
+  else if(tab==="inbound")v.innerHTML=viewInbound();
   else if(tab==="decide")v.innerHTML=viewDecide();
   else if(tab==="customers")v.innerHTML=viewCustomers();
   else v.innerHTML=viewOverview();
@@ -336,6 +337,8 @@ function openCustomer(leadId){
     +kv("الاحتياج المحتمل",c.packagingNeed)+kv("نوع التغليف",c.packagingType)
     +kv("الثقة",c.confidence)+kv("الدليل",c.evidence)+kv("المصدر",c.source)
     +kv("ملاحظات CRM",c.notes)+kv("الفرصة",c.opportunity)+kv("تاريخ التحقق",c.verifiedDate)
+    +(c.inboundChannel?kv("وارد إعلانات",(c.inboundChannel==="whatsapp"?"واتساب":"ماسنجر")+" — "+inboundStatusLabel(cs.inboundStatus))
+      +kv("سأل عن",c.inquiry)+kv("تاريخ الوارد",c.inboundAt?fmtDate(c.inboundAt):""):"")
     +"</div>";
   if(rel.length)h+='<h2 class="sec">بنود هذا العميل</h2>'+rel.map(function(it){
     return '<div class="meta">• '+esc(itemTitle(it))+" — "+esc(iState(it).state)+" ("+(it.channel==="whatsapp"?"واتساب":"بريد")+")</div>";
@@ -695,6 +698,192 @@ function saveManualMessage(leadId,force){
   toast("اتعتمد البند اليدوي وظهر في واجهة الإرسال — بيتحفظ ويتزامن");syncSoon();
 }
 
+
+/* ===== وارد الإعلانات (واتساب/ماسنجر) =====
+   محادثات الحملة تُدخل يدويًا بسرعة لأن رسائل الصفحة/واتساب لا تُقرأ آليًا.
+   كل وارد بطاقة عميل في نفس قاعدة البيانات بمصدر واضح وحالة متابعة خاصة.
+   رمضان يضيف ويحدّث حالة الوارد وموعد متابعته فقط (مقيد في DB أيضًا)،
+   وأحمد كامل الصلاحيات. لا إرسال تلقائي ولا أسعار/وعود من هذا التبويب. */
+var INBOUND_STATUSES=[["new","جديد"],["needs_reply","يحتاج ردًا"],["replied","تم الرد"],
+  ["interested","مهتم"],["quote_requested","طلب عرض سعر"],["closed","مغلق"]];
+function inboundStatusLabel(st){for(var i=0;i<INBOUND_STATUSES.length;i++)
+  if(INBOUND_STATUSES[i][0]===st)return INBOUND_STATUSES[i][1];return st||"جديد";}
+function inboundCustomers(){return allCustomers().filter(function(c){return !!c.inboundChannel;});}
+function inboundNeedsReply(){return inboundCustomers().filter(function(c){
+  var st=cState(c).inboundStatus;return st==="new"||st==="needs_reply"||!st;});}
+function todayStr(){var d=new Date(),pad=function(n){return (n<10?"0":"")+n;};
+  return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());}
+function inboundDueToday(){var t=todayStr();return inboundCustomers().filter(function(c){
+  var cs=cState(c);return cs.nextFollowUp&&cs.nextFollowUp<=t&&cs.inboundStatus!=="closed";});}
+function inboundWeekly(){
+  var since=Date.now()-7*24*3600*1000,w={total:0,whatsapp:0,messenger:0,interested:0,quote:0};
+  inboundCustomers().forEach(function(c){
+    var at=c.inboundAt?new Date(c.inboundAt).getTime():0;
+    if(at&&at<since)return;
+    w.total++;if(c.inboundChannel==="whatsapp")w.whatsapp++;else w.messenger++;
+    var st=cState(c).inboundStatus;
+    if(st==="interested")w.interested++;
+    if(st==="quote_requested")w.quote++;
+  });
+  return w;
+}
+function inboundCard(c){
+  var cs=cState(c),ch=c.inboundChannel==="whatsapp"?"واتساب":"ماسنجر";
+  var h='<div class="card"><h3>'+esc(c.name)+'</h3>';
+  h+='<div class="chips"><span class="chip '+(cs.inboundStatus==="needs_reply"||cs.inboundStatus==="new"?"warn":"ok")+'">'
+    +esc(inboundStatusLabel(cs.inboundStatus))+'</span><span class="chip">'+ch
+    +(c.phone?": "+esc(c.phone):"")+'</span></div>';
+  h+='<div class="meta">'
+    +(c.inquiry?"سأل عن: <b>"+esc(c.inquiry)+"</b><br>":"")
+    +(c.notes?"ملاحظة: "+esc(c.notes)+"<br>":"")
+    +"تاريخ الوارد: "+esc(c.inboundAt?fmtDate(c.inboundAt):"غير مسجل")
+    +(cs.nextFollowUp?"<br>موعد المتابعة: <b>"+esc(cs.nextFollowUp)+"</b>":"")
+    +"</div>";
+  h+='<label>حالة المتابعة</label><select id="ib_st_'+esc(c.leadId)+'">'
+    +INBOUND_STATUSES.map(function(s){return '<option value="'+s[0]+'"'
+      +((cs.inboundStatus||"new")===s[0]?" selected":"")+">"+s[1]+"</option>";}).join("")
+    +"</select>";
+  h+='<label>موعد المتابعة</label><input type="date" id="ib_follow_'+esc(c.leadId)
+    +'" value="'+esc(cs.nextFollowUp)+'">';
+  h+='<div class="row"><button class="btn primary" onclick="updateInbound(\''+c.leadId
+    +'\')">حفظ الحالة والمتابعة</button>'
+    +(c.phone?'<button class="btn wa" onclick="openInboundWhatsApp(\''+c.leadId
+      +'\')">فتح واتساب</button>':"")
+    +"</div></div>";
+  return h;
+}
+function openInboundWhatsApp(leadId){
+  var c=cust(leadId);if(!c)return;
+  var np=normalizePhone(c.phone,true);
+  if(!np){toast("رقم العميل لا يصلح واتساب — راجعه من ملفه");return;}
+  openExternal("https://wa.me/"+np.wa);
+}
+function viewInbound(){
+  var wk=inboundWeekly();
+  var h='<div class="row" style="margin:0 0 12px"><button class="btn primary" '
+    +'onclick="openAddInbound()">＋ إضافة وارد إعلانات</button></div>';
+  h+='<div class="stats" style="margin-bottom:12px">'
+    +'<div class="stat"><b>'+inboundNeedsReply().length+'</b><span>يحتاج ردًا</span></div>'
+    +'<div class="stat"><b>'+inboundDueToday().length+'</b><span>متابعة اليوم</span></div>'
+    +'<div class="stat"><b>'+wk.total+'</b><span>وارد آخر 7 أيام (واتساب '+wk.whatsapp
+    +' + ماسنجر '+wk.messenger+')</span></div>'
+    +'<div class="stat"><b>'+wk.interested+" / "+wk.quote+'</b><span>مهتم / طلب عرض سعر (أسبوع)</span></div>'
+    +"</div>";
+  h+='<div class="filters"><select onchange="inboundFilter=this.value;render()">'
+    +[["needs_reply","يحتاج ردًا"],["today","متابعة اليوم"],["all","كل الوارد"]]
+      .map(function(f){return '<option value="'+f[0]+'"'
+        +(inboundFilter===f[0]?" selected":"")+">"+f[1]+"</option>";}).join("")
+    +"</select></div>";
+  var list=inboundFilter==="today"?inboundDueToday()
+    :inboundFilter==="all"?inboundCustomers():inboundNeedsReply();
+  list=list.slice().sort(function(a,b){
+    return String(b.inboundAt||"").localeCompare(String(a.inboundAt||""));});
+  if(!list.length)h+='<div class="empty">لا وارد في هذه القائمة حاليًا.<br>'
+    +'اضغط «إضافة وارد إعلانات» لتسجيل محادثة جديدة في ثوانٍ.</div>';
+  else h+=list.map(inboundCard).join("");
+  return h;
+}
+function updateInbound(leadId){
+  var c=cust(leadId);if(!c||!c.inboundChannel)return;
+  var stEl=document.getElementById("ib_st_"+leadId);
+  var foEl=document.getElementById("ib_follow_"+leadId);
+  var st=stEl?stEl.value:"",follow=foEl?foEl.value:"";
+  var o=state.customers[leadId]||{};
+  o.status=o.status||c.status;o.inboundStatus=st;o.nextFollowUp=follow;
+  o.updatedAt=nowISO();state.customers[leadId]=o;
+  if(state.manualCustomers[leadId]){
+    state.manualCustomers[leadId].inboundStatus=st;
+    state.manualCustomers[leadId].nextFollowUp=follow;
+  }
+  state.dirtyC[leadId]=1;
+  logAct("تحديث وارد إعلانات "+c.name+": "+inboundStatusLabel(st)
+    +(follow?" — متابعة "+follow:""),null,leadId);
+  save();render();toast("اتحفظت حالة الوارد — بتتزامن");syncSoon();
+}
+function openAddInbound(){
+  var h="<h3 style='margin:0 0 4px'>إضافة وارد إعلانات</h3>"
+    +'<div class="meta">سجّل محادثة الحملة في ثوانٍ: الاسم والرقم وسأل عن إيه.</div>';
+  h+='<label>الاسم *</label><input id="ib_name" placeholder="اسم العميل">';
+  h+='<label>رقم الهاتف / واتساب</label><input id="ib_phone" inputmode="tel" '
+    +'placeholder="+20 1012345678 أو 01012345678">';
+  h+='<label>المصدر</label><select id="ib_channel">'
+    +'<option value="whatsapp">واتساب</option><option value="messenger">ماسنجر</option></select>';
+  h+='<label>سأل عن إيه</label><div class="row" style="margin:0 0 8px">'
+    +["سعر","مقاس","سمك","كمية","طباعة"].map(function(q){
+      return '<button class="btn ghost" style="min-width:64px" '
+        +'onclick="inquiryChip(\''+q+'\')">'+q+"</button>";}).join("")+"</div>"
+    +'<input id="ib_inquiry" placeholder="مثال: سعر رول POF مقاس 40 سمك 15">';
+  h+='<label>حالة المتابعة</label><select id="ib_status">'
+    +INBOUND_STATUSES.map(function(s){return '<option value="'+s[0]+'"'
+      +(s[0]==="needs_reply"?" selected":"")+">"+s[1]+"</option>";}).join("")+"</select>";
+  h+='<label>ملاحظة</label><textarea id="ib_notes" rows="2" '
+    +'placeholder="أي تفاصيل من المحادثة…"></textarea>';
+  h+='<label>موعد المتابعة</label><input type="date" id="ib_follow" value="'+todayStr()+'">';
+  h+='<div id="ib_err" style="display:none;background:#fbe3e1;border:1px solid #e5b4b0;'
+    +'color:var(--bad);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.7;margin-top:14px"></div>';
+  h+='<div class="row"><button class="btn primary" onclick="saveInbound(false)">حفظ الوارد</button>'
+    +'<button class="btn ghost" onclick="closeSheet()">إلغاء</button></div>';
+  document.getElementById("sheetbox").innerHTML=h;
+  document.getElementById("sheet").style.display="block";
+}
+function inquiryChip(q){
+  var el=document.getElementById("ib_inquiry");if(!el)return;
+  el.value=el.value?el.value+" + "+q:q;el.focus();
+}
+function inboundError(msg){var el=document.getElementById("ib_err");
+  if(el){el.textContent=msg;el.style.display="block";}}
+var pendingInbound=null;
+function saveInbound(force){
+  var c=pendingInbound;
+  if(!force||!c){
+    c={name:fieldVal("ib_name"),phone:fieldVal("ib_phone"),
+      channel:fieldVal("ib_channel")||"whatsapp",inquiry:fieldVal("ib_inquiry"),
+      status:fieldVal("ib_status")||"needs_reply",notes:fieldVal("ib_notes"),
+      nextFollowUp:fieldVal("ib_follow"),email:""};
+    if(!c.name){inboundError("اكتب اسم العميل أولًا — الاسم إلزامي.");return;}
+    if(c.channel==="whatsapp"&&!c.phone){
+      inboundError("وارد واتساب يحتاج رقم العميل. اكتبه أو غيّر المصدر لماسنجر.");return;}
+    if(c.phone){var np=normalizePhone(c.phone,c.channel==="whatsapp");
+      if(!np){inboundError("رقم الهاتف شكله غير صحيح. اكتبه بصيغة مثل +20 1012345678 أو 01012345678.");return;}
+      c.phone=np.display;}
+    var dups=findDuplicate(c);
+    if(dups.length){
+      pendingInbound=c;
+      var h="<h3 style='margin:0 0 8px'>تنبيه: احتمال تكرار</h3>"
+        +'<div class="kv">فيه عميل موجود أصلًا بنفس الرقم أو الاسم:<br>• '
+        +dups.map(esc).join("<br>• ")
+        +"<br><br>تحب تحفظ الوارد كبطاقة جديدة رغم كده؟</div>"
+        +'<div class="row"><button class="btn primary" onclick="saveInbound(true)">حفظ رغم التكرار</button>'
+        +'<button class="btn ghost" onclick="openAddInbound()">رجوع للتعديل</button></div>';
+      document.getElementById("sheetbox").innerHTML=h;
+      document.getElementById("sheet").style.display="block";
+      return;
+    }
+  }
+  pendingInbound=null;
+  var d=new Date(),pad=function(n){return (n<10?"0":"")+n;};
+  var leadId="TKP-"+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())
+    +"-I"+Date.now().toString(36).toUpperCase()
+    +Math.floor(Math.random()*1296).toString(36).toUpperCase();
+  var custObj={leadId:leadId,name:c.name,category:"",products:"",
+    governorate:"",city:"",website:"",facebook:"",instagram:"",linkedin:"",
+    phone:c.phone,email:"",contactPerson:"",
+    source:c.channel==="whatsapp"?"وارد إعلانات – واتساب":"وارد إعلانات – ماسنجر",
+    evidence:"",packagingNeed:"",packagingType:"",priority:"B",confidence:"",
+    status:"New Lead",notes:c.notes,opportunity:"",quality:"",verifiedDate:"",
+    appNote:"",nextFollowUp:c.nextFollowUp,
+    inboundChannel:c.channel,inquiry:c.inquiry,inboundStatus:c.status,
+    inboundAt:nowISO()};
+  state.manualCustomers[leadId]=custObj;
+  state.customers[leadId]={status:"New Lead",appNote:"",nextFollowUp:c.nextFollowUp,
+    inboundStatus:c.status,updatedAt:nowISO()};
+  state.dirtyC[leadId]=1;
+  logAct("وارد إعلانات ("+(c.channel==="whatsapp"?"واتساب":"ماسنجر")+"): "+c.name
+    +(c.inquiry?" — سأل عن "+c.inquiry:""),null,leadId);
+  save();closeSheet();tab="inbound";inboundFilter="needs_reply";render();
+  toast("اتسجل الوارد "+c.name+" — بيتحفظ ويتزامن");syncSoon();
+}
+
 function viewOverview(){
   var c=counts();
   var byStatus={};activeCustomers().forEach(function(x){var s=cState(x).status;byStatus[s]=(byStatus[s]||0)+1;});
@@ -705,6 +894,12 @@ function viewOverview(){
     +'<div class="stat"><b>'+c.sent+'</b><span>بندًا تم إرساله</span></div>'
     +'<div class="stat"><b>'+(c.conditional+c.blocked)+'</b><span>بندًا بانتظار قرار ('+c.conditional+' مشروط + '+c.blocked+' محظور)</span></div>'
     +"</div>";
+  var wk=inboundWeekly();
+  h+='<h2 class="sec">وارد الإعلانات — آخر 7 أيام</h2><div class="stats">'
+    +'<div class="stat"><b>'+wk.total+'</b><span>واردًا هذا الأسبوع (واتساب '+wk.whatsapp+' + ماسنجر '+wk.messenger+')</span></div>'
+    +'<div class="stat"><b>'+wk.interested+'</b><span>مهتمًا</span></div>'
+    +'<div class="stat"><b>'+wk.quote+'</b><span>طلب عرض سعر</span></div>'
+    +'<div class="stat"><b>'+inboundNeedsReply().length+'</b><span>يحتاج ردًا الآن</span></div></div>';
   h+='<h2 class="sec">العملاء حسب الحالة</h2><div class="card">'
     +Object.keys(byStatus).map(function(s){return '<div class="meta">'+esc(statusLabel(s))+": <b>"+byStatus[s]+"</b></div>";}).join("")+"</div>";
   h+='<div class="row"><button class="btn primary" onclick="exportActivity()">تصدير / مشاركة سجل النشاط</button></div>';
@@ -951,6 +1146,8 @@ function custRow(c){var cs=cState(c);return {lead_id:c.leadId,name:c.name,catego
   packaging_need:c.packagingNeed,packaging_type:c.packagingType,priority:c.priority,confidence:c.confidence,
   status:cs.status,notes:c.notes,opportunity:c.opportunity,quality:c.quality,verified_date:c.verifiedDate||null,
   app_note:cs.appNote,next_follow_up:cs.nextFollowUp||null,
+  inbound_channel:c.inboundChannel||null,inquiry:c.inquiry||"",
+  inbound_status:cs.inboundStatus||null,inbound_at:c.inboundAt||null,
   updated_at:(state.customers[c.leadId]||{}).updatedAt||nowISO()};}
 function itemRow(it){var st=iState(it);return {item_key:it.key,item_number:it.itemNumber,lead_id:it.leadId,
   customer_name:it.customerName,category:it.category,governorate:it.governorate,priority:it.priority,
@@ -982,6 +1179,17 @@ function syncNow(manual){
         pushes.push(api("/rest/v1/customers?on_conflict=lead_id",
           {method:"POST",prefer:"resolution=ignore-duplicates",body:[custRow(c)]})
           .then(function(){delete state.dirtyC[id];}));
+        return;
+      }
+      if(c.inboundChannel){
+        /* وارد إعلانات: PATCH حالة الوارد وموعد المتابعة فقط (المسموح في DB) */
+        var csI=cState(c);
+        pushes.push(api("/rest/v1/customers?lead_id=eq."+encodeURIComponent(id),
+          {method:"PATCH",prefer:"return=representation",
+           body:{inbound_status:csI.inboundStatus||null,next_follow_up:csI.nextFollowUp||null,
+                 updated_at:(state.customers[id]||{}).updatedAt||nowISO()}})
+          .then(function(r){if(r&&r.length)delete state.dirtyC[id];
+            else throw new Error("inbound row not updated");}));
         return;
       }
       var st=cState(c).status;
@@ -1018,14 +1226,16 @@ function syncNow(manual){
         instagram:r.instagram,linkedin:r.linkedin,phone:r.phone,email:r.email,contactPerson:r.contact_person,
         source:r.source,evidence:r.evidence,packagingNeed:r.packaging_need,packagingType:r.packaging_type,
         priority:r.priority,confidence:r.confidence,status:r.status,notes:r.notes,opportunity:r.opportunity,
-        quality:r.quality,verifiedDate:r.verified_date};});
+        quality:r.quality,verifiedDate:r.verified_date,nextFollowUp:r.next_follow_up||"",
+        inboundChannel:r.inbound_channel||"",inquiry:r.inquiry||"",inboundStatus:r.inbound_status||"",
+        inboundAt:r.inbound_at||""};});
       if(remoteC.length){var remoteIds={};remoteC.forEach(function(r){remoteIds[r.lead_id]=1;});
         Object.keys(state.manualCustomers).forEach(function(id){
           if(!remoteIds[id]&&!state.dirtyC[id]){delete state.manualCustomers[id];
             delete state.customers[id];}});}
       remoteC.forEach(function(r){delete state.manualCustomers[r.lead_id];
         if(!state.dirtyC[r.lead_id])
-        state.customers[r.lead_id]={status:r.status,appNote:r.app_note||"",nextFollowUp:r.next_follow_up||"",updatedAt:r.updated_at};});
+        state.customers[r.lead_id]={status:r.status,appNote:r.app_note||"",nextFollowUp:r.next_follow_up||"",inboundStatus:r.inbound_status||"",updatedAt:r.updated_at};});
       if(remoteI.length)DATA.items=remoteI.map(function(r){return {key:r.item_key,itemNumber:r.item_number,
         leadId:r.lead_id,customerName:r.customer_name,category:r.category,governorate:r.governorate,
         priority:r.priority,channel:r.channel,destination:r.destination,subject:r.subject,message:r.message,
