@@ -3,6 +3,9 @@ package com.theknowledgepack.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -31,6 +34,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openUrl(String url) {
             runOnUiThread(() -> openExternal(url));
+        }
+
+        @JavascriptInterface
+        public void copyText(String text) {
+            runOnUiThread(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("The Knowledge Pack", text));
+                }
+            });
         }
 
         @JavascriptInterface

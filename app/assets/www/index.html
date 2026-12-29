@@ -27,6 +27,7 @@ main{padding:14px 14px 6px;max-width:760px;margin:0 auto}
 .btn:disabled{opacity:.45}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.row .btn{flex:1;min-width:120px}
 .msg{white-space:pre-wrap;background:#f8faf9;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px;line-height:1.8;margin-top:10px;display:none}
+.prep{background:#eef6f7;border:1px solid #bcd9de;border-radius:10px;padding:10px 11px;margin-top:10px}.prep b.t{color:var(--teal);font-size:14px}.prep .note{color:var(--muted);font-size:12.5px;line-height:1.7;margin-top:4px}.prep textarea{margin-top:8px;line-height:1.8}
 .cond{background:#fff8e6;border:1px solid #f0dfae;border-radius:10px;padding:9px 11px;font-size:13.5px;line-height:1.7;margin-top:8px}
 nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;z-index:30;padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;background:none;border:0;padding:10px 2px 8px;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer}
@@ -136,7 +137,15 @@ function shareText(text){
   if(navigator.share){navigator.share({text:text}).catch(function(){});return;}
   if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){toast("اتنسخ سجل النشاط، الصقه في واتساب");});}
 }
+function copyText(text){
+  if(window.Android&&Android.copyText){Android.copyText(text);toast("اتنسخ الرد — الصقه في محادثة ماسنجر");return;}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){toast("اتنسخ الرد — الصقه في محادثة ماسنجر");},
+      function(){toast("تعذّر النسخ التلقائي — حدّد النص وانسخه يدويًا");});return;}
+  toast("حدّد النص وانسخه يدويًا");
+}
 function sendLink(it){
+  if(it.channel==="messenger")return it.destination||"";
   if(it.channel==="whatsapp"){var np=normalizePhone(it.destination,true);
     return "https://wa.me/"+(np?np.wa:String(it.destination).replace(/[^0-9]/g,""))+"?text="+encodeURIComponent(it.message||"");}
   return "mailto:"+it.destination+"?subject="+encodeURIComponent(it.subject||"")+"&body="+encodeURIComponent(it.message||"");
@@ -171,13 +180,14 @@ function render(){
   else v.innerHTML=viewOverview();
   window.scrollTo(0,0);
 }
+function channelLabel(ch){return ch==="whatsapp"?"واتساب":ch==="messenger"?"ماسنجر":"بريد";}
 function itemTitle(it){return (it.itemNumber?("بند "+it.itemNumber+" — "):"بند يدوي — ")+it.customerName;}
 function itemCard(it,actions){
   var st=iState(it).state;
-  var ch=it.channel==="whatsapp"?"واتساب":"بريد";
+  var ch=channelLabel(it.channel);
   var h='<div class="card"><h3>'+esc(itemTitle(it))+'</h3>';
   h+='<div class="chips"><span class="chip '+esc(it.priority)+'">أولوية '+esc(it.priority)+'</span>';
-  h+='<span class="chip">'+ch+(it.destination?": "+esc(it.destination):" — بلا وجهة")+"</span>";
+  h+='<span class="chip">'+ch+(it.channel==="messenger"?" — محادثة الصفحة الأصلية":it.destination?": "+esc(it.destination):" — بلا وجهة")+"</span>";
   if(it.governorate)h+='<span class="chip">'+esc(it.governorate)+"</span>";
   if(!it.itemNumber)h+='<span class="chip warn">بند يدوي</span>';
   if(st==="sent")h+='<span class="chip ok">تم الإرسال '+esc(fmtDate(iState(it).sentAt))+"</span>";
@@ -204,12 +214,14 @@ function viewSend(){
   var h='<div class="filters"><select onchange="sendFilter=this.value;render()">'
     +'<option value="all"'+(sendFilter==="all"?" selected":"")+'>كل القنوات</option>'
     +'<option value="whatsapp"'+(sendFilter==="whatsapp"?" selected":"")+'>واتساب فقط</option>'
-    +'<option value="email"'+(sendFilter==="email"?" selected":"")+'>بريد فقط</option></select></div>';
+    +'<option value="email"'+(sendFilter==="email"?" selected":"")+'>بريد فقط</option>'
+    +'<option value="messenger"'+(sendFilter==="messenger"?" selected":"")+'>ماسنجر فقط</option></select></div>';
   if(!list.length)return h+'<div class="empty">لا توجد بنود معتمدة في هذا الفلتر.</div>';
   h+=list.map(function(it){
-    var st=iState(it).state,wa=it.channel==="whatsapp";
+    var st=iState(it).state,wa=it.channel==="whatsapp",ms=it.channel==="messenger";
     var a='<div class="row">';
-    if(it.destination)a+='<button class="btn '+(wa?"wa":"mail")+'" onclick="openSend(\''+it.key+'\')">'+(wa?"افتح واتساب بالرسالة جاهزة":"افتح البريد بالرسالة جاهزة")+"</button>";
+    if(ms)a+='<button class="btn ghost" onclick="copyText(item(\''+it.key+'\').message)">نسخ الرسالة</button>';
+    if(it.destination)a+='<button class="btn '+(wa||ms?"wa":"mail")+'" onclick="openSend(\''+it.key+'\')">'+(ms?"افتح محادثة ماسنجر":wa?"افتح واتساب بالرسالة جاهزة":"افتح البريد بالرسالة جاهزة")+"</button>";
     a+='<button class="btn primary" onclick="markSent(\''+it.key+'\')">تم الإرسال</button>';
     a+="</div>";
     return itemCard(it,a);
@@ -223,7 +235,7 @@ function markSent(key){
   if(iState(it).state==="sent")return;
   var h="<h3 style='margin:0 0 8px'>تأكيد الإرسال</h3>"
     +'<div class="kv">هل أُرسل <b>'+esc(itemTitle(it))+"</b> فعليًا عبر "
-    +(it.channel==="whatsapp"?"واتساب":"البريد")+"؟<br>"
+    +channelLabel(it.channel)+"؟<br>"
     +"هيتعلّم البند «تم الإرسال»، وحالة العميل تبقى Contacted، ويتسجل في النشاط ويتزامن.</div>"
     +'<div class="row"><button class="btn primary" onclick="confirmMarkSent(\''+key+'\')">نعم، تم الإرسال</button>'
     +'<button class="btn ghost" onclick="closeSheet()">إلغاء</button></div>';
@@ -236,7 +248,7 @@ function confirmMarkSent(key){
   state.items[key]={state:"sent",sentAt:nowISO(),updatedAt:nowISO()};state.dirtyI[key]=1;
   var c=cust(it.leadId);
   if(c){var o=state.customers[c.leadId]||{};o.status="Contacted";o.updatedAt=nowISO();state.customers[c.leadId]=o;state.dirtyC[c.leadId]=1;}
-  logAct("تم إرسال "+itemTitle(it)+" عبر "+(it.channel==="whatsapp"?"واتساب":"بريد"),it.itemNumber,it.leadId);
+  logAct("تم إرسال "+itemTitle(it)+" عبر "+channelLabel(it.channel),it.itemNumber,it.leadId);
   if(c&&c.inboundChannel){var oi=state.customers[c.leadId]||{};oi.inboundStatus="replied";oi.updatedAt=nowISO();state.customers[c.leadId]=oi;state.dirtyC[c.leadId]=1;
     if(state.manualCustomers[c.leadId])state.manualCustomers[c.leadId].inboundStatus="replied";}
   save();render();toast("اتسجل «تم الإرسال» واختفى البند من صفحة الإرسال — حالة العميل بقت Contacted");syncSoon();
@@ -327,6 +339,30 @@ function kv(label,val,link){
   var v=link?'<a href="#" onclick="openExternal(\''+String(val).replace(/'/g,"\\'")+'\');return false;">'+esc(val)+"</a>":esc(val);
   return "<div><b>"+label+":</b> "+v+"</div>";
 }
+/* رد جاهز للمراجعة والنسخ: يظهر لرمضان قبل زر محادثة ماسنجر، يقدر يعدّله
+   بما يناسب شغله ويحفظ التعديل في قاعدة البيانات، ثم ينسخه ويرسله بنفسه
+   من المحادثة الأصلية. التعديل/الحفظ ليس اعتمادًا ولا إرسالًا. */
+function preparedReplyHTML(c){
+  if(!c.preparedReply)return"";
+  return '<div class="prep"><b class="t">رد جاهز للمراجعة والنسخ</b>'
+    +'<div class="note">راجعه وعدّله بما يناسب شغلك، واحفظ التعديل، ثم انسخه والصقه في محادثة ماسنجر الأصلية. الحفظ لا يعني اعتمادًا ولا إرسالًا.</div>'
+    +'<textarea id="pr_'+esc(c.leadId)+'" rows="6">'+esc(c.preparedReply)+"</textarea>"
+    +'<div class="row"><button class="btn primary" onclick="copyPreparedReply(\''+c.leadId+'\')">نسخ الرد</button>'
+    +'<button class="btn ghost" onclick="savePreparedReply(\''+c.leadId+'\')">حفظ التعديل</button></div></div>';
+}
+function copyPreparedReply(leadId){
+  var el=document.getElementById("pr_"+leadId),c=cust(leadId);
+  copyText(el?el.value:(c?c.preparedReply||"":""));
+}
+function savePreparedReply(leadId){
+  var c=cust(leadId),el=document.getElementById("pr_"+leadId);if(!c||!el)return;
+  c.preparedReply=el.value;
+  if(state.manualCustomers[leadId])state.manualCustomers[leadId].preparedReply=el.value;
+  var o=state.customers[leadId]||{};o.preparedReply=el.value;o.updatedAt=nowISO();
+  state.customers[leadId]=o;state.dirtyC[leadId]=1;
+  logAct("حفظ تعديل الرد الجاهز للعميل "+c.name+" (مراجعة ونسخ، ليس إرسالًا)",null,leadId);
+  save();toast("اتحفظ تعديل الرد — بيظهر ليك ولأحمد بعد المزامنة");syncSoon();
+}
 function openCustomer(leadId){
   var c=cust(leadId);if(!c)return;var cs=cState(c);
   var rel=allItems().filter(function(it){return it.leadId===leadId
@@ -347,6 +383,7 @@ function openCustomer(leadId){
     +(c.inboundChannel?kv("وارد إعلانات",(c.inboundChannel==="whatsapp"?"واتساب":"ماسنجر")+" — "+inboundStatusLabel(cs.inboundStatus))
       +kv("سأل عن",c.inquiry)+kv("تاريخ الوارد",c.inboundAt?fmtDate(c.inboundAt):""):"")
     +"</div>";
+  h+=preparedReplyHTML(c);
   if(c.messengerThreadUrl||c.phone){
     h+='<div class="row">'
       +(c.messengerThreadUrl?'<button class="btn wa" onclick="openMessengerThread(\''+leadId+'\')">افتح محادثة ماسنجر</button>':"")
@@ -355,7 +392,7 @@ function openCustomer(leadId){
   }
   if(rel.length)h+='<h2 class="sec">بنود هذا العميل</h2>'+rel.map(function(it){
     var st2=iState(it).state;
-    var line='<div class="meta">• '+esc(itemTitle(it))+" — "+esc(st2==="sent"?"تم الإرسال":st2)+" ("+(it.channel==="whatsapp"?"واتساب":"بريد")+")</div>";
+    var line='<div class="meta">• '+esc(itemTitle(it))+" — "+esc(st2==="sent"?"تم الإرسال":st2)+" (" +channelLabel(it.channel)+")</div>";
     if(isAdmin()&&st2==="sent")line+='<div class="row"><button class="btn ghost" onclick="undoSent(\''+it.key+'\')">تراجع عن «تم الإرسال» وإرجاعه لصفحة الإرسال</button></div>';
     return line;
   }).join("");
@@ -588,7 +625,7 @@ function saveManualCustomer(force){
     source:isAdmin()?"إضافة يدوية من التطبيق":"إضافة من رمضان",
     evidence:"",packagingNeed:"",packagingType:"",
     priority:c.priority,confidence:"",status:c.status,notes:c.notes,opportunity:"",
-    quality:"",verifiedDate:"",appNote:"",nextFollowUp:c.nextFollowUp};
+    quality:"",verifiedDate:"",appNote:"",nextFollowUp:c.nextFollowUp,preparedReply:""};
   state.manualCustomers[leadId]=custObj;
   state.customers[leadId]={status:c.status,appNote:"",nextFollowUp:c.nextFollowUp,updatedAt:nowISO()};
   state.dirtyC[leadId]=1;
@@ -634,11 +671,12 @@ function openCreateMessage(leadId){
   if(cs.status===PENDING||cs.status===REJECTED){
     toast("إنشاء رسالة غير متاح حتى يعتمد أحمد هذا العميل");return;}
   var chans=[];
+  if(c.messengerThreadUrl)chans.push(["messenger","ماسنجر — المحادثة الأصلية"]);
   if(c.phone)chans.push(["whatsapp","واتساب"]);
   if(c.email)chans.push(["email","بريد إلكتروني"]);
   if(!chans.length){
     var h0="<h3 style='margin:0 0 8px'>إنشاء رسالة — "+esc(c.name)+"</h3>"
-      +'<div class="cond">لا يوجد هاتف/واتساب ولا بريد مسجل لهذا العميل، فلا توجد وجهة إرسال. '
+      +'<div class="cond">لا يوجد هاتف/واتساب ولا بريد ولا رابط محادثة ماسنجر مسجل لهذا العميل، فلا توجد وجهة إرسال. '
       +"أضف بيانات التواصل أولًا ثم أنشئ الرسالة.</div>"
       +'<div class="row"><button class="btn ghost" onclick="closeSheet()">إغلاق</button></div>';
     document.getElementById("sheetbox").innerHTML=h0;
@@ -657,7 +695,7 @@ function openCreateMessage(leadId){
     +esc(destFor(c,chans[0][0]))+'">'
     +'<label>عنوان البريد (للبريد فقط)</label><input id="m_subject" value="'
     +esc("أفلام شرنك POF وPVC لتغليف منتجات "+c.name)+'">'
-    +'<label>نص الرسالة</label><textarea id="m_text" rows="10">'+esc(messageTemplate(c))+"</textarea>"
+    +'<label>نص الرسالة</label><textarea id="m_text" rows="10">'+esc(c.preparedReply||messageTemplate(c))+"</textarea>"
     +'<div id="m_err" style="display:none;background:#fbe3e1;border:1px solid #e5b4b0;color:var(--bad);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.7;margin-top:14px"></div>'
     +'<div class="row"><button class="btn primary" onclick="saveManualMessage(\''+leadId+'\',false)">اعتماد وإضافة لواجهة الإرسال</button>'
     +'<button class="btn ghost" onclick="closeSheet()">إلغاء</button></div>';
@@ -665,6 +703,7 @@ function openCreateMessage(leadId){
   document.getElementById("sheet").style.display="block";
 }
 function destFor(c,channel){
+  if(channel==="messenger")return c.messengerThreadUrl||"";
   if(channel!=="whatsapp")return c.email||"";
   var np=normalizePhone(c.phone,true);
   return np?np.display:(c.phone||"");
@@ -690,6 +729,8 @@ function saveManualMessage(leadId,force){
     if(m.channel==="whatsapp"){var npMsg=normalizePhone(m.destination,true);
       if(!npMsg){msgError("رقم واتساب الوجهة شكله غير صحيح. اكتبه بصيغة مثل +20 1012345678 أو 01012345678.");return;}
       m.destination=npMsg.wa;}
+    if(m.channel==="messenger"&&!/^https:\/\//.test(m.destination)){
+      msgError("رابط محادثة ماسنجر غير صالح. تأكد من رابط المحادثة الأصلية.");return;}
     if(m.channel==="email"&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.destination)){
       msgError("بريد الوجهة شكله غير صحيح. تأكد منه.");return;}
     var exist=existingSendableItems(leadId);
@@ -721,7 +762,7 @@ function saveManualMessage(leadId,force){
     state.customers[leadId]=o;state.dirtyC[leadId]=1;
   }
   logAct((c.inboundChannel?"تحويل وارد إعلانات إلى بند إرسال باعتماد أحمد: ":"إنشاء واعتماد بند يدوي لمراسلة ")
-    +c.name+" عبر "+(m.channel==="whatsapp"?"واتساب":"بريد"),null,leadId);
+    +c.name+" عبر "+channelLabel(m.channel),null,leadId);
   save();closeSheet();tab="send";render();
   toast("اتعتمد البند اليدوي وظهر في واجهة الإرسال — بيتحفظ ويتزامن");syncSoon();
 }
@@ -773,6 +814,7 @@ function inboundCard(c){
     +"</select>";
   h+='<label>موعد المتابعة</label><input type="date" id="ib_follow_'+esc(c.leadId)
     +'" value="'+esc(cs.nextFollowUp)+'">';
+  h+=preparedReplyHTML(c);
   h+='<div class="row"><button class="btn primary" onclick="updateInbound(\''+c.leadId
     +'\')">حفظ الحالة والمتابعة</button>'
     +(c.phone?'<button class="btn wa" onclick="openInboundWhatsApp(\''+c.leadId
@@ -911,7 +953,7 @@ function saveInbound(force){
     evidence:"",packagingNeed:"",packagingType:"",priority:"B",confidence:"",
     status:"New Lead",notes:c.notes,opportunity:"",quality:"",verifiedDate:"",
     appNote:"",nextFollowUp:c.nextFollowUp,
-    inboundChannel:c.channel,inquiry:c.inquiry,inboundStatus:c.status,messengerThreadUrl:"",
+    inboundChannel:c.channel,inquiry:c.inquiry,inboundStatus:c.status,messengerThreadUrl:"",preparedReply:"",
     inboundAt:nowISO()};
   state.manualCustomers[leadId]=custObj;
   state.customers[leadId]={status:"New Lead",appNote:"",nextFollowUp:c.nextFollowUp,
@@ -944,7 +986,7 @@ function viewOverview(){
   if(!sentList.length)h+='<div class="card"><div class="meta">لا بنود مُرسلة مسجلة بعد.</div></div>';
   else h+=sentList.map(function(it){
     return '<div class="card"><h3>'+esc(itemTitle(it))+'</h3>'
-      +'<div class="meta">'+(it.channel==="whatsapp"?"واتساب":"بريد")
+      +'<div class="meta">' +channelLabel(it.channel)
       +(iState(it).sentAt?" — أُرسل "+esc(fmtDate(iState(it).sentAt)):"")+'</div>'
       +'<div class="row"><button class="btn ghost" onclick="undoSent(\''+it.key+'\')">تراجع عن «تم الإرسال» وإرجاعه لصفحة الإرسال</button></div></div>';
   }).join("");
@@ -1196,7 +1238,7 @@ function custRow(c){var cs=cState(c);return {lead_id:c.leadId,name:c.name,catego
   app_note:cs.appNote,next_follow_up:cs.nextFollowUp||null,
   inbound_channel:c.inboundChannel||null,inquiry:c.inquiry||"",
   inbound_status:cs.inboundStatus||null,inbound_at:c.inboundAt||null,
-  messenger_thread_url:c.messengerThreadUrl||"",
+  messenger_thread_url:c.messengerThreadUrl||"",prepared_reply:c.preparedReply||"",
   updated_at:(state.customers[c.leadId]||{}).updatedAt||nowISO()};}
 function itemRow(it){var st=iState(it);return {item_key:it.key,item_number:it.itemNumber,lead_id:it.leadId,
   customer_name:it.customerName,category:it.category,governorate:it.governorate,priority:it.priority,
@@ -1234,6 +1276,7 @@ function syncNow(manual){
         /* وارد إعلانات: PATCH حالة الوارد وموعد المتابعة فقط (المسموح في DB) */
         var csI=cState(c);
         var ibBody={inbound_status:csI.inboundStatus||null,next_follow_up:csI.nextFollowUp||null,
+                 prepared_reply:c.preparedReply||"",
                  updated_at:(state.customers[id]||{}).updatedAt||nowISO()};
         /* تعليم «تم الإرسال» لبند وارد يغيّر حالة العميل Contacted أيضًا (مسموح في DB) */
         if(csI.status==="Contacted"||csI.status==="Contact Approved")ibBody.status=csI.status;
@@ -1244,11 +1287,14 @@ function syncNow(manual){
         return;
       }
       var st=cState(c).status;
-      if(st!=="Contacted"&&st!=="Contact Approved"){delete state.dirtyC[id];
+      var prChanged=(state.customers[id]||{}).preparedReply!==undefined;
+      if(st!=="Contacted"&&st!=="Contact Approved"&&!prChanged){delete state.dirtyC[id];
         if(state.customers[id])delete state.customers[id].status;return;}
       pushes.push(api("/rest/v1/customers?lead_id=eq."+encodeURIComponent(id),
         {method:"PATCH",prefer:"return=representation",
-         body:{status:st,updated_at:(state.customers[id]||{}).updatedAt||nowISO()}})
+         body:Object.assign({updated_at:(state.customers[id]||{}).updatedAt||nowISO()},
+           (st==="Contacted"||st==="Contact Approved")?{status:st}:{},
+           prChanged?{prepared_reply:c.preparedReply||""}:{})})
         .then(function(r){if(r&&r.length)delete state.dirtyC[id];
           else throw new Error("customer row not updated");}));});
     Object.keys(state.dirtyI).forEach(function(k){var it=item(k);if(!it){delete state.dirtyI[k];return;}
@@ -1279,7 +1325,7 @@ function syncNow(manual){
         priority:r.priority,confidence:r.confidence,status:r.status,notes:r.notes,opportunity:r.opportunity,
         quality:r.quality,verifiedDate:r.verified_date,nextFollowUp:r.next_follow_up||"",
         inboundChannel:r.inbound_channel||"",inquiry:r.inquiry||"",inboundStatus:r.inbound_status||"",
-        inboundAt:r.inbound_at||"",messengerThreadUrl:r.messenger_thread_url||""};});
+        inboundAt:r.inbound_at||"",messengerThreadUrl:r.messenger_thread_url||"",preparedReply:r.prepared_reply||""};});
       if(remoteC.length){var remoteIds={};remoteC.forEach(function(r){remoteIds[r.lead_id]=1;});
         Object.keys(state.manualCustomers).forEach(function(id){
           if(!remoteIds[id]&&!state.dirtyC[id]){delete state.manualCustomers[id];
