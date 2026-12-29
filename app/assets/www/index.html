@@ -196,7 +196,10 @@ function openSend(key){var it=item(key);if(it)openExternal(sendLink(it));}
 function toggleMsg(btn){var m=btn.parentNode.nextElementSibling;var open=m.style.display==="block";m.style.display=open?"none":"block";btn.textContent=open?"عرض الرسالة":"إخفاء الرسالة";}
 
 function viewSend(){
-  var list=allItems().filter(function(it){var s=iState(it).state;return s==="approved"||s==="sent";});
+  /* صفحة الإرسال للبنود المعتمدة بانتظار الإرسال فقط: المعلَّم «تم الإرسال»
+     يختفي منها فورًا ولا يظهر عند فتح التطبيق، ويبقى في ملف العميل
+     وسجل النشاط وقسم «أُرسلت» في نظرة أحمد العامة للتراجع عند الخطأ. */
+  var list=allItems().filter(function(it){return iState(it).state==="approved";});
   if(sendFilter!=="all")list=list.filter(function(it){return it.channel===sendFilter;});
   var h='<div class="filters"><select onchange="sendFilter=this.value;render()">'
     +'<option value="all"'+(sendFilter==="all"?" selected":"")+'>كل القنوات</option>'
@@ -207,8 +210,7 @@ function viewSend(){
     var st=iState(it).state,wa=it.channel==="whatsapp";
     var a='<div class="row">';
     if(it.destination)a+='<button class="btn '+(wa?"wa":"mail")+'" onclick="openSend(\''+it.key+'\')">'+(wa?"افتح واتساب بالرسالة جاهزة":"افتح البريد بالرسالة جاهزة")+"</button>";
-    if(st!=="sent")a+='<button class="btn primary" onclick="markSent(\''+it.key+'\')">تم الإرسال</button>';
-    else a+='<button class="btn ghost" onclick="undoSent(\''+it.key+'\')">تراجع عن «تم الإرسال»</button>';
+    a+='<button class="btn primary" onclick="markSent(\''+it.key+'\')">تم الإرسال</button>';
     a+="</div>";
     return itemCard(it,a);
   }).join("");
@@ -235,14 +237,19 @@ function confirmMarkSent(key){
   var c=cust(it.leadId);
   if(c){var o=state.customers[c.leadId]||{};o.status="Contacted";o.updatedAt=nowISO();state.customers[c.leadId]=o;state.dirtyC[c.leadId]=1;}
   logAct("تم إرسال "+itemTitle(it)+" عبر "+(it.channel==="whatsapp"?"واتساب":"بريد"),it.itemNumber,it.leadId);
-  save();render();toast("اتسجل «تم الإرسال» — حالة العميل بقت Contacted");syncSoon();
+  if(c&&c.inboundChannel){var oi=state.customers[c.leadId]||{};oi.inboundStatus="replied";oi.updatedAt=nowISO();state.customers[c.leadId]=oi;state.dirtyC[c.leadId]=1;
+    if(state.manualCustomers[c.leadId])state.manualCustomers[c.leadId].inboundStatus="replied";}
+  save();render();toast("اتسجل «تم الإرسال» واختفى البند من صفحة الإرسال — حالة العميل بقت Contacted");syncSoon();
 }
 function undoSent(key){
-  var it=item(key);state.items[key]={state:"approved",sentAt:null,updatedAt:nowISO()};state.dirtyI[key]=1;
+  if(!isAdmin()){toast("التراجع عن «تم الإرسال» صلاحية أحمد فقط");return;}
+  var it=item(key);if(!it)return;state.items[key]={state:"approved",sentAt:null,updatedAt:nowISO()};state.dirtyI[key]=1;
   var c=it&&cust(it.leadId);
   if(c&&cState(c).status==="Contacted"){var o=state.customers[c.leadId]||{};o.status="Contact Approved";
     o.updatedAt=nowISO();state.customers[c.leadId]=o;state.dirtyC[c.leadId]=1;}
-  logAct("تراجع عن تسجيل إرسال "+itemTitle(it),it.itemNumber,it.leadId);save();render();syncSoon();
+  if(c&&c.inboundChannel){var oi=state.customers[c.leadId]||{};oi.inboundStatus="needs_reply";oi.updatedAt=nowISO();state.customers[c.leadId]=oi;state.dirtyC[c.leadId]=1;
+    if(state.manualCustomers[c.leadId])state.manualCustomers[c.leadId].inboundStatus="needs_reply";}
+  logAct("تراجع عن تسجيل إرسال "+itemTitle(it),it.itemNumber,it.leadId);save();closeSheet();render();toast("رجع البند لصفحة الإرسال");syncSoon();
 }
 
 function viewDecide(){
@@ -341,7 +348,10 @@ function openCustomer(leadId){
       +kv("سأل عن",c.inquiry)+kv("تاريخ الوارد",c.inboundAt?fmtDate(c.inboundAt):""):"")
     +"</div>";
   if(rel.length)h+='<h2 class="sec">بنود هذا العميل</h2>'+rel.map(function(it){
-    return '<div class="meta">• '+esc(itemTitle(it))+" — "+esc(iState(it).state)+" ("+(it.channel==="whatsapp"?"واتساب":"بريد")+")</div>";
+    var st2=iState(it).state;
+    var line='<div class="meta">• '+esc(itemTitle(it))+" — "+esc(st2==="sent"?"تم الإرسال":st2)+" ("+(it.channel==="whatsapp"?"واتساب":"بريد")+")</div>";
+    if(isAdmin()&&st2==="sent")line+='<div class="row"><button class="btn ghost" onclick="undoSent(\''+it.key+'\')">تراجع عن «تم الإرسال» وإرجاعه لصفحة الإرسال</button></div>';
+    return line;
   }).join("");
   if(isAdmin()){
     if(cs.status===PENDING||cs.status===REJECTED){
@@ -349,7 +359,8 @@ function openCustomer(leadId){
         +'<div class="meta">إنشاء رسالة غير متاح حتى يعتمد أحمد هذا العميل'
         +(cs.status===REJECTED?" (العميل مرفوض حاليًا).":".")+"</div>";
     }else{
-      h+='<div class="row"><button class="btn primary" onclick="openCreateMessage(\''+leadId+'\')">إنشاء رسالة</button></div>';
+      h+='<div class="row"><button class="btn primary" onclick="openCreateMessage(\''+leadId+'\')">'
+        +(c.inboundChannel?"إنشاء رسالة واعتمادها للإرسال":"إنشاء رسالة")+"</button></div>";
     }
     if(cs.status===PENDING)h+='<div class="row"><button class="btn primary" onclick="approveCustomer(\''+leadId+'\')">اعتماد العميل</button>'
       +'<button class="btn danger" onclick="rejectCustomer(\''+leadId+'\')">رفض العميل</button></div>';
@@ -588,6 +599,16 @@ function saveManualCustomer(force){
    التشغيل اليومي، ويتزامن إلى items فيظهر عند رمضان. العميل بانتظار
    المراجعة/المرفوض لا رسائل له قبل اعتماد أحمد. */
 function messageTemplate(c){
+  if(c.inboundChannel){
+    return "أهلًا أستاذ/ة "+c.name+"،\n\n"
+      +"مع حضرتك رمضان إبراهيم من The Knowledge Pack، وبشكرك على تواصلك معانا"
+      +(c.inquiry?(" بخصوص: "+c.inquiry):"")+".\n\n"
+      +"إحنا بنورّد أفلام شرنك POF وPVC (رولات وأكياس، سادة ومطبوعة حسب الطلب، "
+      +"بمقاسات وسماكات مختلفة). عشان أبعت لحضرتك التفاصيل المناسبة بالضبط، "
+      +"ممكن تأكد لي المقاس والسمك والكمية التقريبية اللي محتاجها، "
+      +"وهل التغليف سادة ولا مطبوع؟\n\n"
+      +"شكرًا لوقت حضرتك، وفي انتظار ردكم.\nرمضان إبراهيم – The Knowledge Pack";
+  }
   var about=c.products?("منتجاتكم ("+c.products+")"):(c.category?("نشاطكم في "+c.category):"منتجاتكم");
   return "أهلًا بفريق "+c.name+"،\n\n"
     +"مع حضرتك رمضان إبراهيم من The Knowledge Pack. إحنا بنورّد أفلام شرنك POF وPVC "
@@ -693,7 +714,8 @@ function saveManualMessage(leadId,force){
     var o=state.customers[leadId]||{};o.status="Contact Approved";o.updatedAt=nowISO();
     state.customers[leadId]=o;state.dirtyC[leadId]=1;
   }
-  logAct("إنشاء واعتماد بند يدوي لمراسلة "+c.name+" عبر "+(m.channel==="whatsapp"?"واتساب":"بريد"),null,leadId);
+  logAct((c.inboundChannel?"تحويل وارد إعلانات إلى بند إرسال باعتماد أحمد: ":"إنشاء واعتماد بند يدوي لمراسلة ")
+    +c.name+" عبر "+(m.channel==="whatsapp"?"واتساب":"بريد"),null,leadId);
   save();closeSheet();tab="send";render();
   toast("اتعتمد البند اليدوي وظهر في واجهة الإرسال — بيتحفظ ويتزامن");syncSoon();
 }
@@ -749,7 +771,11 @@ function inboundCard(c){
     +'\')">حفظ الحالة والمتابعة</button>'
     +(c.phone?'<button class="btn wa" onclick="openInboundWhatsApp(\''+c.leadId
       +'\')">فتح واتساب</button>':"")
-    +"</div></div>";
+    +"</div>";
+  if(isAdmin())h+='<div class="row"><button class="btn primary" onclick="openCreateMessage(\''+c.leadId
+    +'\')">إنشاء رسالة واعتمادها للإرسال</button></div>'
+    +'<div class="meta">باعتمادك ينزل الوارد كبند في صفحة الإرسال عند رمضان جاهزًا للإرسال بضغطة.</div>';
+  h+="</div>";
   return h;
 }
 function openInboundWhatsApp(leadId){
@@ -900,6 +926,15 @@ function viewOverview(){
     +'<div class="stat"><b>'+wk.interested+'</b><span>مهتمًا</span></div>'
     +'<div class="stat"><b>'+wk.quote+'</b><span>طلب عرض سعر</span></div>'
     +'<div class="stat"><b>'+inboundNeedsReply().length+'</b><span>يحتاج ردًا الآن</span></div></div>';
+  var sentList=allItems().filter(function(it){return iState(it).state==="sent";});
+  h+='<h2 class="sec">أُرسلت ('+sentList.length+') — اختفت من صفحة الإرسال</h2>';
+  if(!sentList.length)h+='<div class="card"><div class="meta">لا بنود مُرسلة مسجلة بعد.</div></div>';
+  else h+=sentList.map(function(it){
+    return '<div class="card"><h3>'+esc(itemTitle(it))+'</h3>'
+      +'<div class="meta">'+(it.channel==="whatsapp"?"واتساب":"بريد")
+      +(iState(it).sentAt?" — أُرسل "+esc(fmtDate(iState(it).sentAt)):"")+'</div>'
+      +'<div class="row"><button class="btn ghost" onclick="undoSent(\''+it.key+'\')">تراجع عن «تم الإرسال» وإرجاعه لصفحة الإرسال</button></div></div>';
+  }).join("");
   h+='<h2 class="sec">العملاء حسب الحالة</h2><div class="card">'
     +Object.keys(byStatus).map(function(s){return '<div class="meta">'+esc(statusLabel(s))+": <b>"+byStatus[s]+"</b></div>";}).join("")+"</div>";
   h+='<div class="row"><button class="btn primary" onclick="exportActivity()">تصدير / مشاركة سجل النشاط</button></div>';
@@ -1184,10 +1219,12 @@ function syncNow(manual){
       if(c.inboundChannel){
         /* وارد إعلانات: PATCH حالة الوارد وموعد المتابعة فقط (المسموح في DB) */
         var csI=cState(c);
+        var ibBody={inbound_status:csI.inboundStatus||null,next_follow_up:csI.nextFollowUp||null,
+                 updated_at:(state.customers[id]||{}).updatedAt||nowISO()};
+        /* تعليم «تم الإرسال» لبند وارد يغيّر حالة العميل Contacted أيضًا (مسموح في DB) */
+        if(csI.status==="Contacted"||csI.status==="Contact Approved")ibBody.status=csI.status;
         pushes.push(api("/rest/v1/customers?lead_id=eq."+encodeURIComponent(id),
-          {method:"PATCH",prefer:"return=representation",
-           body:{inbound_status:csI.inboundStatus||null,next_follow_up:csI.nextFollowUp||null,
-                 updated_at:(state.customers[id]||{}).updatedAt||nowISO()}})
+          {method:"PATCH",prefer:"return=representation",body:ibBody})
           .then(function(r){if(r&&r.length)delete state.dirtyC[id];
             else throw new Error("inbound row not updated");}));
         return;
